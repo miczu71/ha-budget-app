@@ -16,3 +16,7 @@ uv.lock
 *.db-*
 *.csv
 !budget/app/tests/fixtures/**/*.csv
+
+# Lokalne pliki Claude Code
+CLAUDE.local.md
+.claude/settings.local.json
