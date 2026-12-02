@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.77.2
+
+**Płatności kwartalne i roczne na przełomie miesiąca.**
+- Gdy płatność z serii kwartalnej albo rocznej zeszła kilka dni później, już w kolejnym miesiącu, panel pokazywał
+  obok niej fałszywy „brak płatności” za miesiąc wcześniejszy (i kartę w dzwonku). Teraz zostaje tylko termin zapłacony.
+
 ## 0.77.1
 
 **Płatności kartą Velobank.**

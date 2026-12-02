@@ -3,10 +3,11 @@
 Czysta logika na wynikach `series.assign` — bez zapytań do bazy. Liczą się tylko serie
 aktywne. Termin serii miesięcznej to `anchor_day` (obcięty do długości miesiąca); kwartalnej
 i rocznej — ostatnie wystąpienie przed miesiącem plus wielokrotność kadencji (seria bez
-wystąpień Q/Y nie ma terminu). Transakcja należy do najbliższego terminu w promieniu
-`MATCH_DAYS` (terminy sąsiednich miesięcy też się liczą, więc płatność 30. na termin 1. trafia
-do miesiąca terminu); poza promieniem jest „dodatkowa” i tylko zwiększa „zapłacone” miesiąca,
-w którym padła.
+wystąpień Q/Y nie ma terminu; termin wyliczony, za który zapłacono do `MATCH_DAYS` dni później
+już w kolejnym miesiącu, znika — zostaje termin w dniu płatności). Transakcja należy do
+najbliższego terminu w promieniu `MATCH_DAYS` (terminy sąsiednich miesięcy też się liczą, więc
+płatność 30. na termin 1. trafia do miesiąca terminu); poza
+promieniem jest „dodatkowa” i tylko zwiększa „zapłacone” miesiąca, w którym padła.
 
 Status terminu: zapłacone (jest transakcja), oczekiwane (do `WINDOW` dni po terminie),
 spóźnione (później, miesiąc bieżący albo przyszły) i brak płatności (miesiąc już minął).
@@ -124,7 +125,10 @@ def due_date(s: Series, members: Sequence[Candidate], month: date) -> date | Non
     diff = (month.year * 12 + month.month) - (ref.year * 12 + ref.month)
     if diff < 0 or diff % STEP[s.cadence]:
         return None
-    return _clamped(month.year, month.month, ref.day)
+    due = _clamped(month.year, month.month, ref.day)
+    if diff and any(t.day >= end and (t.day - due).days <= MATCH_DAYS for t in members):
+        return None  # płatność za ten termin przeszła na kolejny miesiąc i tam jest terminem
+    return due
 
 
 def _status(due: date, today: date, month: date) -> str:

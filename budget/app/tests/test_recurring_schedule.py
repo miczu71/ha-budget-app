@@ -114,6 +114,26 @@ def test_quarterly_due_every_third_month_from_last_occurrence() -> None:
     assert view([s], {1: last}, date(2026, 10, 5), month=date(2026, 9, 1)).rows == []
 
 
+def test_quarterly_payment_slipping_into_next_month_leaves_no_missing_due() -> None:
+    s = make(cadence="Q", anchor=None)
+    first, slipped = tx(1, date(2026, 5, 27)), tx(2, date(2026, 9, 1))
+    today = date(2026, 9, 3)
+    aug = date(2026, 8, 1)
+    assert view([s], {1: [first]}, date(2026, 8, 28), month=aug).rows[0].status == sch.EXPECTED
+    assert view([s], {1: [first, slipped]}, today, month=aug).rows == []
+    sept = view([s], {1: [first, slipped]}, today, month=date(2026, 9, 1))
+    assert [(d.due, d.status) for d in sept.rows] == [(date(2026, 9, 1), sch.PAID)]
+    history = sch.history(s, [first, slipped], today)
+    assert [d.status for d in history] == [sch.PAID, sch.PAID]
+
+
+def test_quarterly_payment_far_after_due_keeps_the_missing_due() -> None:
+    s = make(cadence="Q", anchor=None)
+    txns = [tx(1, date(2026, 5, 10)), tx(2, date(2026, 9, 1))]  # 22 dni po terminie 10.08
+    aug = view([s], {1: txns}, date(2026, 9, 3), month=date(2026, 8, 1))
+    assert [d.status for d in aug.rows] == [sch.MISSING]
+
+
 def test_yearly_without_history_has_no_due() -> None:
     s = make(cadence="Y", anchor=None)
     assert sch.due_date(s, [], OCT) is None
