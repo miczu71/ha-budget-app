@@ -57,6 +57,7 @@ jawne „go” przed następnym).
 | M34 | **Hero „ponad zaplanowane” + kafelek Akcje bez dopisków** — linia `fc.at_payday` w hero Do wypłaty, kafelek Akcje tylko z kwotą | rozmowa 2026-10-28 (`PLAN_M34_akcje_hero.md`); 0.68.0 |
 | M35 | **Poza planem (2026-11-03):** prognoza liczy wpływ z terminem dziś i spóźniony do 7 dni (okno 5 dni po terminie) | 0.72.1 (CHANGELOG); refaktor karencji `fa5ff0a` bez wydania |
 | M36 | **Poza planem (2026-11-04):** karta — „do spłaty” nie liczy autoryzacji bez księgowania (`PLAN_M36_card_unbooked.md`) | 0.73.2 (CHANGELOG) |
+| M37 | **Magazyn faktur za media (MPWiK, Tauron, kolejne)** — faktury spoza add-onu Zakupy: widoczne przy transakcji, nieopłacone w prognozie „Do wypłaty”, karty w dzwonku; E0 kontrakt źródła, E1 magazyn, E2 dopasowanie i ekran, E3 prognoza, E4 dzwonek | zaplanowane 2026-12-04 (`PLAN_M37.md`); wywiad przed startem |
 
 Mapowanie starego planu (SPEC §10) na nowy: storage+dedup → M2; sync_service, panel, pakowanie,
 HA publisher (podstawy) → M3; kategoryzacja → M4/M7; `budget_engine` → M5; import CSV → M2;
@@ -421,7 +422,7 @@ kalkulatora zgodny z ręcznym przeliczeniem jednego scenariusza.
 ## Backlog (świadomie odłożone)
 
 Alerty w czasie rzeczywistym (duży wydatek, 80/100% limitu, wpływ) · Assist (czat w panelu → M12) ·
-integracje z innymi add-onami (np. tankowania, rachunki za energię; tracker akcji → M11) · rozliczenia z osobami ·
+integracje z innymi add-onami (np. tankowania; rachunki za media → M37; tracker akcji → M11) · rozliczenia z osobami ·
 „kto wydał” z CSV · HA to-do „do przejrzenia” · statystyki długoterminowe HA (import/backfill) ·
 dashboard Lovelace · słowniki sprzedawców zagranicznych (decyzja M4b: grupy po kraju) · kolejne konta i banki · eksport (CSV/XLSX, Firefly III, Actual) · podział
 transakcji (split) i tagi · paragony.
