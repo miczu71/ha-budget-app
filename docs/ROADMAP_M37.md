@@ -41,8 +41,10 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE (`c7ba049`); wydane w 0.78.0 |
 | E6-release | zrobione 2026-12-04: **0.78.0** (`f9b24d7`), CI zielone, 1639 passed, zainstalowane i sprawdzone przez Ingress |
 | E7a | Budżet **0.79.0** (`512f601`): karta o nieodświeżanym źródle; 1645 passed; zainstalowane, przez Ingress `/`, `/faktury`, `/inbox` 200, bez karty (źródła świeże) |
-| E7b | pv_roi 0.64.0 (opcja `payment_reminders`): kod gotowy, **niezacommitowany** w `~/dev/pv_roi_tracker`; do wydania |
-| E7c | stack mpwik: usunąć push z `fetch_billing.py`; do zrobienia |
+| E7b | zrobione 2026-12-04: pv_roi **0.64.0** (opcja `payment_reminders`), 1696 passed, zainstalowane; opcja ustawiona na `false` |
+| E7c | zrobione 2026-12-04: `fetch_billing.py` bez pushy o fakturach, obraz mpwik przebudowany; verifier APPROVE (E7b, E7c) |
+
+**Roadmapa zamknięta 2026-12-04.**
 
 ## Wyniki E0
 
@@ -215,3 +217,15 @@ rozważyć kartę w dzwonku przed E7), wadliwe pola opcjonalne po cichu `NULL` i
   `false` na `true`.
 - pv_roi: startowy eksport odświeża `wygenerowano` ze starych danych (restart maskuje ciszę eBOK;
   błędy eBOK mają własny push).
+
+## Zamknięcie (E7b, E7c, 2026-12-04)
+
+- pv_roi 0.64.0 na żywo: UI wczytuje dane, `PAYMENT_REMINDERS=false` w kontenerze, MQTT połączone, log po
+  restarcie bez błędów. Samo logowanie do eBOK po restarcie nie wystąpiło w logu (najbliższy job).
+- E7c: nowy obraz sprawdzony (import, zgodność pliku, publikacja trzech sensorów na atrapie). `up -d` z kontenera
+  nie przeszło (`.env` pod ścieżką hosta); bezczynny `mpwik-client` został na starym obrazie, nocne zadanie używa
+  `compose run`, więc bierze nowy. Rollback: `fetch_billing.py.bak-20261204-0950`, obraz `mpwik-mpwik:pre-e7c`.
+- Do sprawdzenia po nocnym przebiegu: `Billing uploaded` w `mpwik.log` i brak starych pushy.
+- Otwarte u usera: PDF faktury w aplikacji HA Companion. Starszy błąd pv_roi (nienaprawiony): `run.sh`
+  `.monthly_notify // "true"` zamienia `false` na `true`.
+- Sierota: `dane/billing_last.json` w stacku mpwik.
