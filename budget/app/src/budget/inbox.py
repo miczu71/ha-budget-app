@@ -22,6 +22,7 @@ from budget import (
     card,
     invest,
     invest_sources,
+    invoice_link,
     ledger,
     loan,
     loan_sim,
@@ -625,6 +626,34 @@ def promo_track_due(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -
     return out
 
 
+INVOICE_SOON_DAYS = 3  # nowa faktura z bliskim terminem to ostrzeżenie (M37 E6)
+
+
+def invoice_cards(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Faktury za media do zapłaty (ten sam zbiór co w prognozie): nowa albo po terminie."""
+    out = []
+    for bill in invoice_link.unpaid(conn):
+        days = (bill.due_on - ctx.today).days if bill.due_on else None
+        overdue = days is not None and days < 0
+        what, kind = (
+            ("Faktura po terminie", "invoice_overdue")
+            if overdue
+            else ("Nowa faktura", "invoice_new")
+        )
+        title = f"{what} {bill.label}: {money.pl(bill.amount, 'PLN')}"
+        if bill.due_on:
+            title += f" (termin {bill.due_on:%d.%m.%Y})"
+        if overdue:
+            detail = "Brak płatności w księdze, a termin minął."
+        elif days is not None:
+            detail = f"Termin płatności {summary.when(days)}."
+        else:
+            detail = "Do zapłaty, bez terminu płatności."
+        severity: Severity = "warn" if days is not None and days <= INVOICE_SOON_DAYS else "info"
+        out.append(Item(f"{kind}:{bill.invoice_id}", title, 1, "/faktury", severity, detail))
+    return out
+
+
 Provider = Callable[[sqlite3.Connection, Context, BalanceMemo], list[Item]]
 PROVIDERS: tuple[Provider, ...] = (
     operational,
@@ -634,6 +663,7 @@ PROVIDERS: tuple[Provider, ...] = (
     card_payments,
     card_due,
     card_limit_check,
+    invoice_cards,
     forecast_low,
     piggy_transfer,
     savings_promo,

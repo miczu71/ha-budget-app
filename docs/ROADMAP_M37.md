@@ -38,7 +38,7 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
 | E4 | zrobione 2026-12-04: `36de7fb` + poprawka układu na telefonie, 1565 passed, ruff i mypy czyste, verifier APPROVE |
 | E5 | zrobione 2026-12-04: `de8b1b0`, 1599 passed, ruff i mypy czyste, verifier APPROVE |
-| E6 | następny |
+| E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE; wydanie w toku |
 | E7 | do zrobienia |
 
 ## Wyniki E0
@@ -166,3 +166,8 @@ robię sam (stack i sondy).
 - Świadome skutki reguł: faktura z terminem po wypłacie usuwa szacunek i sama nie wchodzi; zaksięgowana,
   ale niepołączona płatność przy fakturze nadal nieopłaconej w źródle liczy się drugi raz.
 - Nowy atrybut `invoices_before` w encji prognozy: dopisać w CHANGELOG przy wydaniu.
+
+## Uwagi po E6
+
+- Karty z `invoice_link.unpaid` (jedna na fakturę); `first_seen` niepotrzebne: faktury opłacone
+  przy pierwszym imporcie nie dają kart.
