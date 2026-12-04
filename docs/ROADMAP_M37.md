@@ -37,8 +37,9 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E2 MPWiK | zrobione 2026-12-04: klucz w Advanced SSH, PDF-y i faktury.json wysłane na host |
 | E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
 | E4 | zrobione 2026-12-04: `36de7fb` + poprawka układu na telefonie, 1565 passed, ruff i mypy czyste, verifier APPROVE |
-| E5 | następny |
-| E6–E7 | do zrobienia |
+| E5 | zrobione 2026-12-04: `de8b1b0`, 1599 passed, ruff i mypy czyste, verifier APPROVE |
+| E6 | następny |
+| E7 | do zrobienia |
 
 ## Wyniki E0
 
@@ -156,3 +157,12 @@ robię sam (stack i sondy).
   HA Companion na telefonie (może otworzyć przeglądarkę bez sesji Ingress).
 - Nieblokujące: dopasowanie rusza przy sync i starcie (nie po imporcie CSV); `DESIGN.md` (nawigacja) bez
   „Faktur” — dopisać przy wydaniu razem z CHANGELOG.
+
+## Uwagi po E5
+
+- Próba na kopii księgi (sztuczna nieopłacona faktura): szacunek serii Tauronu znika, faktura wchodzi na
+  termin, saldo w dniu wypłaty różni się dokładnie o różnicę kwot. Serie dostawców rozpoznane obie.
+  Kafelek na 390 px i desktopie bez błędów konsoli i przewijania w bok.
+- Świadome skutki reguł: faktura z terminem po wypłacie usuwa szacunek i sama nie wchodzi; zaksięgowana,
+  ale niepołączona płatność przy fakturze nadal nieopłaconej w źródle liczy się drugi raz.
+- Nowy atrybut `invoices_before` w encji prognozy: dopisać w CHANGELOG przy wydaniu.
