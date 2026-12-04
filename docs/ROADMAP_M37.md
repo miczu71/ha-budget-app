@@ -34,9 +34,9 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E0 sondy | zrobione 2026-12-04 (a, b, c) |
 | E1 eksport pv_roi | zrobione: pv_roi `f40ba35` (lokalnie), 1686 passed, verifier APPROVE |
 | E1-release | zrobione 2026-12-04: pv_roi **0.63.0** (release v0.63.0, ha-config `a64d451`), zainstalowane i sprawdzone na żywo |
-| E2 MPWiK | zrobione 2026-12-04: klucz w Advanced SSH, wysłane 47 PDF + faktury.json (na hoście 47/47, wszystkie opłacone) |
+| E2 MPWiK | zrobione 2026-12-04: klucz w Advanced SSH, PDF-y i faktury.json wysłane na host |
 | E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
-| E4 | następny (przed nim pytanie o prowizję, niżej) |
+| E4 | w toku; reguła (user 2026-12-04): numer faktury w tytule łączy przy dowolnej kwocie (różnica widoczna), bez numeru kwota co do grosza albo + 1,24 zł, jeden kandydat — `PLAN_M37_E4.md` |
 | E5–E7 | do zrobienia |
 
 ## Wyniki E0
@@ -122,15 +122,11 @@ robię sam (stack i sondy).
 
 ## Uwagi po wydaniu pv_roi 0.63.0
 
-- Weryfikacja: 1694 testy (23 pominięte). Na żywo po „Pobierz brakujące z eBOK”: 82 faktury, 82 PDF
-  (80 skopiowanych, 2 pobrane, 0 błędów, 0 oczekujących), `ebok_documents.json` nie trafia do `/share`,
+- Weryfikacja: 1694 testy (23 pominięte). Na żywo po „Pobierz brakujące z eBOK”: komplet faktur z PDF-ami, bez błędów, `ebok_documents.json` nie trafia do `/share`,
   konsola UI bez błędów.
-- **Do rozstrzygnięcia przed E4 (zapytać usera):** płatności Tauronu przez bramkę płatności (BLIK) są większe od
-  `kwota` o stałą prowizję 1,24 zł, a numer dokumentu bywa w tytule przelewu (z `-` zamiast `/`). Płatności
-  kartą „Tauron” też zwykle różnią się o 1,24 zł. Reguła „kwota co do grosza” trafia tylko część (kopia księgi
-  z 2026-10-02: 6 z 21). Rekomendacja: najpierw numer faktury z tytułu (kwota = `kwota` + opłata ≤ 2 zł),
-  bez numeru kwota co do grosza albo znana prowizja przy dokładnie jednym kandydacie. Część braków ma większą
-  różnicę i wymaga sprawdzenia w E4.
+- **Do rozstrzygnięcia przed E4 (zapytać usera):** płatności przez bramkę różnią się od `kwota` o stałą
+  opłatę, a numer dokumentu bywa w tytule przelewu (z `-` zamiast `/`). Sama „kwota co do grosza” nie
+  wystarcza; rekomendacja: najpierw numer z tytułu, bez niego kwota albo znana opłata przy jednym kandydacie.
 - Kopia księgi w `~/budget_dev/prod` kończy się 2026-10-02: przed E4 odświeżyć.
 - Zgłoszone, nienaprawione (błędy sprzed M37 w pv_roi): pętla pobierania w `ebok_sync` łapie
   `EbokLoginBlocked` przez `except Exception`; `_invoice_train` gubi PDF stuba; uszkodzony
@@ -145,5 +141,5 @@ robię sam (stack i sondy).
   Trasa `GET /faktury/<id>/pdf`; ekran „Faktury” i nawigacja dopiero w E4. Bez wpisu w CHANGELOG (przy wydaniu).
 - E3, nieblokujące: `id > 2^63` w trasie dałoby 500; przy symlinku wewnątrz katalogu nazwa pliku w
   nagłówku pochodzi z celu dowiązania.
-- Dla E6: pierwszy import doda ok. 130 faktur z tym samym `first_seen` — „Nowa faktura” nie może ich
+- Dla E6: pierwszy import doda wiele faktur z tym samym `first_seen` — „Nowa faktura” nie może ich
   wszystkich zgłosić.
