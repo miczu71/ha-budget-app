@@ -89,7 +89,7 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 | E0b próbka | zrobione 2026-12-04 na części historii (backfill trwa, co godzinę) |
 | E0c pomiar odczytu | zrobione 2026-12-04: GO dla LLM (kwoty 20/20, parser 17/20), `docs/POMIAR_M38_odczyt.md` |
 | E1 stack | zrobione 2026-12-04: działa, klucz w Advanced SSH, pierwsza wysyłka na host (21 faktur), 11 testów |
-| E2 import | — |
+| E2 import | zrobione 2026-12-04: `db260a9`, migracja 035, verifier APPROVE, 1688 testów, `docs/PLAN_M38_E2.md` |
 | E3 dopasowanie | — |
 | E4 archiwum | — |
 | Wydanie | — |
@@ -141,3 +141,11 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 - Pierwsza pełna wysyłka 2026-12-04 (historia jeszcze niepełna): na Dysku 228 plików; 21 faktur w pliku
   (4 do sprawdzenia; PLN 10, EUR 8, USD 3; 13 z terminem), 21 PDF na hoście; 37 plików czeka na następny
   przebieg, w Google czeka 205 maili. Weryfikacja liczb po dociągnięciu historii — przy E3.
+
+## Uwagi E2 (dla E3 i E4)
+
+- `invoice` ma `seller`, `seller_nip`, `currency` ("" = nieznana), `needs_review`; pozycje w `invoice_item`.
+- `unpaid` bierze tylko PLN; `poczta` jeszcze z niego niewykluczona, a `_free`/`match` nie patrzą na walutę
+  ani `needs_review` — to robi E3.
+- Do E4 (kosmetyka): nieznana waluta pokazuje samą liczbę; karta mówi „Faktury Z poczty: …” (wielkie „Z”).
+- CHANGELOG uzupełnić przy wydaniu (nie ma sekcji niewydanych zmian).
