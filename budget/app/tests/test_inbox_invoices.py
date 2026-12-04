@@ -161,3 +161,11 @@ def test_stale_threshold(
     feed(conn, tmp_path, f"{stamp}T07:00:00")
 
     assert len(stale(conn)) == expected
+
+
+def test_stale_mail_title(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    feed(conn, tmp_path, "2026-09-28T07:00:53", "poczta")
+
+    (card,) = stale(conn)
+
+    assert card.title == "Faktury z poczty: brak nowych danych od 28.09.2026"

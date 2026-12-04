@@ -665,7 +665,8 @@ def invoice_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> 
         day = date.fromisoformat(stamp)
         if (ctx.today - day).days < INVOICE_STALE_DAYS:
             continue
-        title = f"Faktury {invoice_link.label(source)}: brak nowych danych od {day:%d.%m.%Y}"
+        name = "z poczty" if source == invoice_link.MAIL else invoice_link.label(source)
+        title = f"Faktury {name}: brak nowych danych od {day:%d.%m.%Y}"
         detail = "Eksport źródła nie działa; nowe faktury mogą nie być widoczne."
         out.append(Item(f"invoice_stale:{source}", title, 1, "/faktury", "warn", detail))
     return out

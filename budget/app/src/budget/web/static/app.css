@@ -1096,6 +1096,8 @@ form.lidl-map select { width: 100%; }
 /* faktury (M37 E4) */
 table.inv td { vertical-align: baseline; }
 table.inv td.inv-number { overflow-wrap: anywhere; }
+table.inv td.inv-items { max-width: 22rem; overflow-wrap: anywhere; }
+table.inv td.inv-items li { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   table.inv, table.inv tbody { display: block; }
   table.inv thead { display: none; }
@@ -1111,4 +1113,6 @@ table.inv td.inv-number { overflow-wrap: anywhere; }
   table.inv .inv-status { grid-area: 4 / 1 / auto / span 2; }
   table.inv .inv-payment { grid-area: 5 / 1; }
   table.inv .inv-file { grid-area: 5 / 2; text-align: right; }
+  table.inv .inv-items { grid-area: 6 / 1 / auto / span 2; }
+  table.inv td.inv-items:empty { display: none; }
 }

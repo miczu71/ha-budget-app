@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% from "_macros.html" import live_search_attrs %}
+{% from "_macros.html" import live_search_attrs, search_input %}
 {% block content %}
 <h1>Faktury</h1>
 
 <section class="card">
   <form class="inline search-form" {{ live_search_attrs(base ~ "/faktury", "inv-results") }}>
-    <label>Dostawca
+    {{ search_input(f.q, "sprzedawca, numer, pozycja") }}
+    <label>Źródło
       <select name="source">
-        <option value="">wszyscy</option>
+        <option value="">wszystkie</option>
         {% for value, name in sources.items() %}<option value="{{ value }}" {{ "selected" if f.source == value }}>{{ name }}</option>{% endfor %}
       </select>
     </label>
@@ -17,15 +18,14 @@
         {% for value, name in statuses.items() %}<option value="{{ value }}" {{ "selected" if f.status == value }}>{{ name }}</option>{% endfor %}
       </select>
     </label>
-    <button type="submit" class="visually-hidden" tabindex="-1">Filtruj</button>
   </form>
 </section>
 
 <section class="card" id="inv-results">
   {% if rows %}
-  <p class="search-count small muted">{{ rows | length }} {{ rows | length | plural("faktura", "faktury", "faktur") }}{% if f.source or f.status %} · <a class="tap" href="{{ base }}/faktury">wyczyść filtry</a>{% endif %}</p>
+  <p class="search-count small muted">{% if f.q %}{{ rows | length }} z {{ total }} · <a class="tap" href="{{ base }}/faktury">wyczyść</a>{% else %}{{ rows | length }} {{ rows | length | plural("faktura", "faktury", "faktur") }}{% if f.source or f.status %} · <a class="tap" href="{{ base }}/faktury">wyczyść filtry</a>{% endif %}{% endif %}</p>
   <div class="table-wrap"><table class="inv">
-    <thead><tr><th>Dostawca</th><th>Numer</th><th>Wystawiona</th><th>Termin</th><th class="num">Kwota</th><th>Status</th><th>Płatność</th><th>Plik</th></tr></thead>
+    <thead><tr><th>Dostawca</th><th>Numer</th><th>Wystawiona</th><th>Termin</th><th class="num">Kwota</th><th>Status</th><th>Płatność</th><th>Pozycje</th><th>Plik</th></tr></thead>
     <tbody>
     {% for i in rows %}
       <tr>
@@ -33,15 +33,16 @@
         <td class="inv-number">{{ i.number }}</td>
         <td class="date inv-issued" data-label="wystawiona">{{ i.issued_on | pldate }}</td>
         <td class="date inv-due" data-label="termin">{{ i.due_on | pldate }}</td>
-        <td class="num inv-amount">{{ i.amount | money(i.currency) }}{% if i.gross and i.gross != i.amount %}<br><span class="muted small">brutto {{ i.gross | money(i.currency) }}</span>{% endif %}</td>
+        <td class="num inv-amount">{{ i.amount | money(i.currency) }}{% if i.gross and i.gross != i.amount %}<br><span class="muted small">brutto {{ i.gross | money(i.currency) }}</span>{% endif %}{% if not i.currency %}<br><span class="muted small">waluta nieznana</span>{% endif %}</td>
         <td class="inv-status">{% if i.overdue %}<span class="neg">{{ statuses.get(i.status, i.status) }} po terminie</span>{% else %}{{ statuses.get(i.status, i.status) }}{% endif %}{% if i.needs_review %}<br><span class="muted small">do sprawdzenia</span>{% endif %}</td>
         <td class="inv-payment">{% if i.payment %}<a class="tap" href="{{ base }}/transactions?date_from={{ i.payment.day }}&amp;date_to={{ i.payment.day }}">{{ i.payment.day | pldate }} · {{ i.payment.paid | money("PLN") }}</a>{% if i.payment.diff and i.currency == "PLN" %}<br><span class="muted small">różnica {{ "+" if i.payment.diff > 0 }}{{ i.payment.diff | money("PLN") }}</span>{% endif %}{% else %}—{% endif %}</td>
+        <td class="inv-items">{% if i["items"] %}<details class="offer-more"{{ " open" if i.items_open }}><summary>{{ i["items"] | length }} {{ i["items"] | length | plural("pozycja", "pozycje", "pozycji") }}</summary><ul>{% for it in i["items"] %}<li>{{ it.name }} — {{ it.amount | money(i.currency) }}</li>{% endfor %}</ul></details>{% endif %}</td>
         <td class="inv-file">{% if i.pdf %}<a class="tap" href="{{ base }}/faktury/{{ i.id }}/pdf" target="_blank" rel="noopener">PDF</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table></div>
-  {% elif f.source or f.status %}
+  {% elif f.q or f.source or f.status %}
   <p class="muted">Żadna faktura nie pasuje do filtrów. <a class="tap" href="{{ base }}/faktury">wyczyść filtry</a></p>
   {% else %}
   <p class="muted">Brak faktur.</p>
