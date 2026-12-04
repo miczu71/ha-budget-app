@@ -25,7 +25,7 @@
     {% for r in lidl_choices %}<button type="button" class="chip" hx-post="{{ base }}/transactions/{{ t.id }}/lidl" hx-vals='{{ {"ticket_id": r.id} | tojson }}' hx-target="#cat-{{ t.id }}" hx-swap="innerHTML">{{ r.chain | store_logo(base) }}{{ r.day.isoformat() | pldate }} · {{ r.paid | money("PLN") }}{% if r.country != 'PL' %} · {{ r.country }} · {{ r.paid_orig | money(r.currency) if r.paid_orig is not none else r.currency }}{% endif %}</button>{% endfor %}
   </div>{% endif %}
   {% if invoice_choices %}<div class="lidl-pick"><span class="small muted">Pasująca faktura:</span>
-    {% for i in invoice_choices %}<button type="button" class="chip" hx-post="{{ base }}/transactions/{{ t.id }}/invoice" hx-vals='{{ {"invoice_id": i.id} | tojson }}' hx-target="#cat-{{ t.id }}" hx-swap="innerHTML">{{ i.label | truncate(40, true, "…") }}{% if i.issued_on %} · {{ i.issued_on.isoformat() | pldate }}{% endif %} · {{ i.amount | money("PLN") }} · {{ i.number }}{% if i.needs_review %} · do sprawdzenia{% endif %}</button>{% endfor %}
+    {% for i in invoice_choices %}<button type="button" class="chip inv-chip" hx-post="{{ base }}/transactions/{{ t.id }}/invoice" hx-vals='{{ {"invoice_id": i.id} | tojson }}' hx-target="#cat-{{ t.id }}" hx-swap="innerHTML">{{ i.label | truncate(40, true, "…") }}{% if i.issued_on %} · {{ i.issued_on.isoformat() | pldate }}{% endif %} · {{ i.amount | money("PLN") }} · {{ i.number }}{% if i.needs_review %} · do sprawdzenia{% endif %}</button>{% endfor %}
   </div>{% endif %}
   <div hidden hx-post="{{ base }}/transactions/{{ t.id }}/rule-preview" hx-include="#cf-{{ t.id }}" hx-target="#rp-{{ t.id }}" hx-swap="innerHTML" hx-trigger="input delay:300ms from:#cf-{{ t.id }}" hx-sync="this:replace"></div>
 </form>

@@ -34,9 +34,11 @@ COMMON_PAYEES = 10  # wzorzec, którego płatności mają więcej różnych odbi
 _GENERIC_WORDS = (
     "SPOLKA SPOL POLSKA POLAND AKCYJNA JAWNA CYWILNA LIMITED GMBH SKLEP SKLEPY SHOP STORE ONLINE "
     "FIRMA PRZEDSIEBIORSTWO HANDLOWE HANDLOWO USLUGOWE USLUGOWY USLUGI GRUPA GROUP CENTRUM CENTER "
-    "INTERNATIONAL EUROPE SERVICE SERVICES COMPANY HOLDING"
+    "INTERNATIONAL EUROPE SERVICE SERVICES COMPANY HOLDING ODDZIAL SIEDZIBA POLSCE"
 )
 GENERIC = frozenset(_GENERIC_WORDS.split())
+# numer poczty złożony tylko z roku i miesiąca (ew. dnia) wygląda w tytule jak data
+DATE_LIKE = re.compile(r"(?:\d{1,2} ){1,2}(?:19|20)\d\d|(?:19|20)\d\d(?: \d{1,2}){1,2}")
 GENERIC_STEMS = ("ODPOWIEDZ", "OGRANICZ", "KOMANDYT")  # długie człony form spółek, po rdzeniu
 ALIASES = {  # wzorzec z nazwy prawnej → marka w opisach płatności
     "TERG": ("MEDIA EXPERT", "MEDIAEXPERT"),
@@ -140,7 +142,8 @@ def _unlinked(conn: sqlite3.Connection, where: str, txn_id: int | None = None) -
     """Wolne wydatki spełniające `where` (stała z `ledger`): wszystkie albo tylko `txn_id`."""
     sql = (
         "SELECT id, coalesce(tx_date, booking_date), amount, description, counterparty_name "
-        f"FROM txn WHERE {where} AND id NOT IN (SELECT txn_id FROM txn_invoice)"
+        f"FROM txn WHERE {where} AND currency = 'PLN' "
+        "AND id NOT IN (SELECT txn_id FROM txn_invoice)"
     )
     args: tuple[int, ...] = ()
     if txn_id is not None:
@@ -174,16 +177,18 @@ def _seller_payments(
         return {}
     rows = conn.execute(
         "SELECT id, coalesce(tx_date, booking_date), amount, description, counterparty_name, "
-        "merchant, id IN (SELECT txn_id FROM txn_invoice) "
+        "merchant, id IN (SELECT txn_id FROM txn_invoice), currency "
         f"FROM txn WHERE {ledger.EXPENSE_WHERE}"
     ).fetchall()
     texts: list[str] = []
     payees: list[str] = []
     wanted: dict[int, _Payment] = {}  # pozycja w `texts` → płatność do połączenia
-    for k, (t, day, amount, description, counterparty, merchant, linked) in enumerate(rows):
+    for k, (t, day, amount, description, counterparty, merchant, linked, currency) in enumerate(
+        rows
+    ):
         texts.append(fold(f"{description or ''} {counterparty or ''} {merchant or ''}"))
         payees.append(fold(merchant or counterparty))
-        if not linked and (txn_id is None or t == txn_id):
+        if not linked and currency == "PLN" and (txn_id is None or t == txn_id):
             wanted[k] = _payment(t, day, amount, description, counterparty)
     if not wanted:
         return {i.id: [] for i in invoices}
@@ -295,11 +300,14 @@ def vendor_series(snap: Snapshot) -> dict[int, str]:
 def _number_re(source: str, number: str) -> re.Pattern[str] | None:
     """Numer w tytule: te same grupy znaków, dowolne separatory (bank zmienia `/` na `-`);
     przed i po całości nie stoi litera ani cyfra. Poczta bez końcowego dopisku w nawiasie
-    (powtórzony numer u innego sprzedawcy)."""
+    (powtórzony numer u innego sprzedawcy; nazwa w dopisku bywa ucięta w środku nawiasu) i bez
+    numerów wyglądających jak data."""
     if source == MAIL:
-        number = re.sub(r"\s\((?:[^()]|\([^()]*\))*\)\s*$", "", number)
+        number = re.sub(r"\s\(.*\)\s*$", "", number)
     groups = re.findall(r"[^\W_]+", number)
-    if sum(map(len, groups)) < MIN_NUMBER:
+    if sum(map(len, groups)) < MIN_NUMBER or (
+        source == MAIL and DATE_LIKE.fullmatch(" ".join(groups))
+    ):
         return None
     body = r"[\W_]*".join(map(re.escape, groups))
     return re.compile(rf"(?<![^\W_]){body}(?![^\W_])", re.IGNORECASE)
@@ -389,7 +397,7 @@ def match(conn: sqlite3.Connection) -> MatchResult:
 def links(conn: sqlite3.Connection, txn_ids: list[int] | None = None) -> dict[int, Linked]:
     """Transakcja → faktura (wszystkie albo tylko `txn_ids`)."""
     sql = (
-        "SELECT l.txn_id, t.amount, i.id, i.source, i.number, i.amount, i.pdf "
+        "SELECT l.txn_id, t.amount, i.id, i.source, i.number, i.amount, i.pdf, i.currency "
         "FROM txn_invoice l JOIN txn t ON t.id = l.txn_id JOIN invoice i ON i.id = l.invoice_id"
     )
     args = list(txn_ids or [])
@@ -397,9 +405,15 @@ def links(conn: sqlite3.Connection, txn_ids: list[int] | None = None) -> dict[in
         sql += f" WHERE l.txn_id IN ({','.join('?' * len(args))})"
     return {
         int(t): Linked(
-            int(i), source, number, Decimal(amount), -Decimal(paid) - Decimal(amount), bool(pdf)
+            int(i),
+            source,
+            number,
+            Decimal(amount),
+            # po zmianie waluty w pliku źródła różnicy nie da się policzyć
+            -Decimal(paid) - Decimal(amount) if currency == "PLN" else Decimal(0),
+            bool(pdf),
         )
-        for t, paid, i, source, number, amount, pdf in conn.execute(sql, args)
+        for t, paid, i, source, number, amount, pdf, currency in conn.execute(sql, args)
     }
 
 

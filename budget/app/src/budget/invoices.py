@@ -114,7 +114,10 @@ def _items(value: Any) -> tuple[Item, ...]:
     if not isinstance(value, list):
         return ()
     found = ((_text(v.get("nazwa")), _amount(v.get("kwota"))) for v in value if isinstance(v, dict))
-    return tuple(Item(name, amount) for name, amount in found if name and amount is not None)
+    items = tuple(Item(name, amount) for name, amount in found if name and amount is not None)
+    if dropped := len(value) - len(items):
+        log.warning("Faktury: pominięte wadliwe pozycje faktury: %d", dropped)
+    return items
 
 
 def _invoice(source: str, item: Any) -> Invoice | None:

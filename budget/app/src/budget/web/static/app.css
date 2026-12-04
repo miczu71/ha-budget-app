@@ -1094,6 +1094,7 @@ form.lidl-map select { width: 100%; }
 /* Logo sieci przy paragonie (E28.3): jak logo banku. */
 
 /* faktury (M37 E4) */
+.lidl-pick button.inv-chip { white-space: normal; text-align: left; max-width: 100%; }
 table.inv td { vertical-align: baseline; }
 table.inv td.inv-number { overflow-wrap: anywhere; }
 table.inv td.inv-items { max-width: 22rem; overflow-wrap: anywhere; }

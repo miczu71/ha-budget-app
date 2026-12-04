@@ -1113,3 +1113,45 @@ def test_mail_choice_without_name_needs_expense(
     t = buy(conn, extra.pop("amount", "-100.00"), "BRAMKA", **extra)
     assert offered(conn, t) == []
     assert offered(conn, 999) == []
+
+
+# --- przegląd przed wydaniem M38 ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("number", ["12/2026", "2026/12", "05/12/2026", "2026-12-05"])
+def test_mail_date_like_number_never_matches(conn: sqlite3.Connection, number: str) -> None:
+    inv(conn, number, "500.00", source="poczta", seller="Testex")
+    pay(conn, "-30.00", "TESTEX 05.12.2026 2026-12-05", day="2026-12-05")
+
+    match(conn)
+
+    assert pairs(conn) == {}
+
+
+def test_foreign_expense_never_matches_mail_invoice(conn: sqlite3.Connection) -> None:
+    inv(conn, source="poczta", seller="Testex")
+    txn = pay(conn, description="TESTEX")
+    conn.execute("UPDATE txn SET currency = 'EUR' WHERE id = ?", (txn,))
+
+    match(conn)
+
+    assert pairs(conn) == {}
+    assert invoice_link.choices(conn, txn) == []
+
+
+def test_unbalanced_suffix_is_stripped(conn: sqlite3.Connection) -> None:
+    invoice = inv(conn, "AB/123456 (Testex (dawniej Te)", source="poczta", seller="Testex")
+    txn = pay(conn, "-1.00", "TESTEX AB/123456")
+
+    match(conn)
+
+    assert pairs(conn) == {txn: invoice}
+
+
+def test_no_difference_after_currency_change(conn: sqlite3.Connection) -> None:
+    invoice = inv(conn, source="poczta", seller="Testex")
+    txn = pay(conn, description="TESTEX")
+    match(conn)
+    conn.execute("UPDATE invoice SET currency = 'EUR', amount = '20.00' WHERE id = ?", (invoice,))
+
+    assert invoice_link.links(conn)[txn].diff == 0

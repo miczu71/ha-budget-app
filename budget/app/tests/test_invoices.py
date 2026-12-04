@@ -629,3 +629,11 @@ async def test_pdf_tampered_name(
         path.write_bytes(PDF)
     service.conn.execute("UPDATE invoice SET pdf = ?", (name.format(outside=outside),))
     assert (await client.get(f"/faktury/{invoice_id}/pdf")).status_code == 404
+
+
+def test_dropped_position_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _write(tmp_path, "poczta", [_item(pozycje=[{"nazwa": "Testowa", "kwota": "x"}])])
+
+    invoices.load(tmp_path)
+
+    assert "pominięte wadliwe pozycje faktury: 1" in caplog.text
