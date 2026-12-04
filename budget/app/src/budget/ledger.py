@@ -68,6 +68,10 @@ def transaction(conn: sqlite3.Connection) -> Iterator[None]:
 # --- konta ---------------------------------------------------------------------------------
 
 
+# zaksięgowany wydatek na `txn`: bez przelewu własnego, kwota ujemna
+EXPENSE_WHERE = "status = 'BOOK' AND transfer_group IS NULL AND amount LIKE '-%'"
+
+
 def expense_where(patterns: Sequence[str]) -> str:
     """Warunek SQL na `txn`: zaksięgowany wydatek, którego tekst (jak w wyszukiwaniu Transakcji:
     `fold` bez ogonków, z kontrahentem) zawiera któryś z wzorców. Tylko stałe wzorce z kodu."""
@@ -76,7 +80,7 @@ def expense_where(patterns: Sequence[str]) -> str:
         "|| coalesce(merchant, ''))"
     )
     any_pattern = " OR ".join(f"{text} LIKE '%{p}%'" for p in patterns)
-    return f"status = 'BOOK' AND transfer_group IS NULL AND amount LIKE '-%' AND ({any_pattern})"
+    return f"{EXPENSE_WHERE} AND ({any_pattern})"
 
 
 def _account_kind(product: str | None, name: str | None, currency: str) -> str:

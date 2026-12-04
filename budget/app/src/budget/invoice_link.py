@@ -1,9 +1,12 @@
-"""Faktury za media (M37 E4): dopasowanie faktur z magazynu (`invoices`) do płatności.
+"""Dopasowanie faktur z magazynu (`invoices`) do płatności: media (M37 E4) i poczta (M38 E3).
 
-Płatność to zaksięgowany wydatek, którego opis wskazuje dostawcę. Najpierw numer faktury w tytule
-(łączy przy dowolnej kwocie i dacie; różnicę widać w panelu), potem kwota: co do grosza albo ze
-znaną opłatą dostawcy, w dniach od wystawienia do terminu + 3. Zawsze tylko para jednoznaczna po
-obu stronach; resztę wybiera użytkownik w karcie transakcji. Kategorii transakcji nie ruszamy.
+Płatność to zaksięgowany wydatek, którego opis wskazuje dostawcę (media: stałe wzorce z `VENDORS`;
+poczta: wzorce z nazwy sprzedawcy na fakturze, tylko PLN; ręcznie także „do sprawdzenia” i sama
+kwota w oknie bez nazwy sprzedawcy).
+Najpierw numer faktury w tytule (łączy przy dowolnej kwocie i dacie; różnicę widać w panelu), potem
+kwota: co do grosza albo ze znaną opłatą dostawcy, w dniach wokół wystawienia i terminu (okna w
+`_amount_fits`). Zawsze tylko para jednoznaczna po obu stronach; resztę wybiera użytkownik w karcie
+transakcji. Kategorii transakcji nie ruszamy.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import cache
 
 from budget import ledger
 from budget.normalize import fold
@@ -21,7 +25,24 @@ from budget.recurring import series as S
 from budget.snapshot import Snapshot
 
 AFTER_DUE = timedelta(days=3)
+BEFORE_ISSUE = timedelta(days=7)  # poczta: zakup bywa opłacony przed wystawieniem faktury
 MIN_NUMBER = 6  # krótszego numeru nie szukamy w tytułach
+MAIL = "poczta"  # źródło z wieloma sprzedawcami, poza `VENDORS`
+MIN_PATTERN = 4
+COMMON_PAYEES = 10  # wzorzec, którego płatności mają więcej różnych odbiorców, jest pospolity
+# formy prawne i słowa branżowe: nie wskazują sprzedawcy
+_GENERIC_WORDS = (
+    "SPOLKA SPOL POLSKA POLAND AKCYJNA JAWNA CYWILNA LIMITED GMBH SKLEP SKLEPY SHOP STORE ONLINE "
+    "FIRMA PRZEDSIEBIORSTWO HANDLOWE HANDLOWO USLUGOWE USLUGOWY USLUGI GRUPA GROUP CENTRUM CENTER "
+    "INTERNATIONAL EUROPE SERVICE SERVICES COMPANY HOLDING"
+)
+GENERIC = frozenset(_GENERIC_WORDS.split())
+GENERIC_STEMS = ("ODPOWIEDZ", "OGRANICZ", "KOMANDYT")  # długie człony form spółek, po rdzeniu
+ALIASES = {  # wzorzec z nazwy prawnej → marka w opisach płatności
+    "TERG": ("MEDIA EXPERT", "MEDIAEXPERT"),
+    "EURONET": ("RTV EURO", "EURO RTV"),
+    "MARTINS": ("BIEDRONKA",),
+}
 
 
 @dataclass(frozen=True)
@@ -37,7 +58,7 @@ VENDORS = {
 }
 
 
-LABELS = {"poczta": "Z poczty"}  # źródła bez jednego dostawcy
+LABELS = {MAIL: "Z poczty"}  # źródła bez jednego dostawcy
 
 
 def label(source: str) -> str:
@@ -72,9 +93,13 @@ class Choice:
     issued_on: date | None
     due_on: date | None
     amount: Decimal
+    seller: str | None = None
+    needs_review: bool = False
 
     @property
     def label(self) -> str:
+        if self.source not in VENDORS and self.seller:
+            return self.seller
         return label(self.source)
 
 
@@ -100,6 +125,28 @@ class _Payment:
     texts: tuple[str, str]  # opis, kontrahent
 
 
+def _payment(
+    txn_id: int, day: str | None, amount: str, description: str | None, counterparty: str | None
+) -> _Payment:
+    return _Payment(
+        int(txn_id),
+        date.fromisoformat(day) if day else None,
+        -Decimal(amount),
+        (description or "", counterparty or ""),
+    )
+
+
+def _expense(conn: sqlite3.Connection, txn_id: int) -> _Payment | None:
+    """Niepołączony wydatek `txn_id`, bez względu na to, kogo wskazuje."""
+    row = conn.execute(
+        "SELECT id, coalesce(tx_date, booking_date), amount, description, counterparty_name "
+        f"FROM txn WHERE {ledger.EXPENSE_WHERE} "
+        "AND id NOT IN (SELECT txn_id FROM txn_invoice) AND id = ?",
+        (txn_id,),
+    ).fetchone()
+    return _payment(*row) if row else None
+
+
 def _payments(conn: sqlite3.Connection, source: str, txn_id: int | None = None) -> list[_Payment]:
     """Niepołączone płatności dostawcy (wszystkie albo tylko `txn_id`)."""
     sql = (
@@ -110,22 +157,82 @@ def _payments(conn: sqlite3.Connection, source: str, txn_id: int | None = None) 
     args: tuple[int, ...] = ()
     if txn_id is not None:
         sql, args = f"{sql} AND id = ?", (txn_id,)
-    return [
-        _Payment(
-            int(t),
-            date.fromisoformat(day) if day else None,
-            -Decimal(amount),
-            (description or "", counterparty or ""),
-        )
-        for t, day, amount, description, counterparty in conn.execute(sql, args)
-    ]
+    return [_payment(*row) for row in conn.execute(sql, args)]
 
 
-def _free(conn: sqlite3.Connection) -> list[Choice]:
-    """Faktury do dopasowania: znane źródło, dodatnia kwota, bez płatności; od najnowszej."""
+def seller_patterns(seller: str | None) -> tuple[str, ...]:
+    """Wzorce sprzedawcy (po `fold`) z nazwy na fakturze: słowa od 4 znaków bez ogólnych; słowo
+    z łącznikiem w formie z łącznikiem i sklejonej; do tego aliasy marek."""
+    found: list[str] = []
+    for token in re.findall(r"[A-Z0-9]+(?:-[A-Z0-9]+)*", fold(seller)):
+        glued = token.replace("-", "")
+        if (
+            len(glued) >= MIN_PATTERN
+            and glued not in GENERIC
+            and not glued.startswith(GENERIC_STEMS)
+        ):
+            found += [token, glued]
+    found += [alias for p in found for alias in ALIASES.get(p, ())]
+    return tuple(dict.fromkeys(found))
+
+
+def _seller_payments(
+    conn: sqlite3.Connection, invoices: list[Choice], txn_id: int | None = None
+) -> dict[int, list[_Payment]]:
+    """Faktura z poczty → niepołączone płatności wskazujące jej sprzedawcę (wszystkie albo tylko
+    `txn_id`): wzorzec na początku słowa, pospolity pomijany. Nazwy z pliku źródła nie trafiają
+    do SQL — filtrujemy w Pythonie, wydatki czytając raz."""
+    if not invoices:
+        return {}
     rows = conn.execute(
-        "SELECT id, source, number, issued_on, due_on, amount FROM invoice "
-        "WHERE id NOT IN (SELECT invoice_id FROM txn_invoice) ORDER BY issued_on DESC, id DESC"
+        "SELECT id, coalesce(tx_date, booking_date), amount, description, counterparty_name, "
+        "merchant, id IN (SELECT txn_id FROM txn_invoice) "
+        f"FROM txn WHERE {ledger.EXPENSE_WHERE}"
+    ).fetchall()
+    texts: list[str] = []
+    payees: list[str] = []
+    wanted: dict[int, _Payment] = {}  # pozycja w `texts` → płatność do połączenia
+    for k, (t, day, amount, description, counterparty, merchant, linked) in enumerate(rows):
+        texts.append(fold(f"{description or ''} {counterparty or ''} {merchant or ''}"))
+        payees.append(fold(merchant or counterparty))
+        if not linked and (txn_id is None or t == txn_id):
+            wanted[k] = _payment(t, day, amount, description, counterparty)
+    if not wanted:
+        return {i.id: [] for i in invoices}
+
+    @cache
+    def pointed(pattern: str) -> frozenset[int]:
+        if not any(pattern in texts[k] for k in wanted):
+            return frozenset()
+        start = re.compile(rf"(?<![A-Z0-9]){re.escape(pattern)}")
+        hits = [k for k, text in enumerate(texts) if pattern in text and start.search(text)]
+        if len({payees[k] for k in hits} - {""}) > COMMON_PAYEES:  # np. nazwa miejscowości
+            return frozenset()
+        return frozenset(hits)
+
+    out: dict[int, list[_Payment]] = {}
+    for i in invoices:
+        hits = frozenset().union(*map(pointed, seller_patterns(i.seller)))
+        out[i.id] = [wanted[k] for k in sorted(hits & wanted.keys())]
+    return out
+
+
+def _candidates(
+    conn: sqlite3.Connection, free: list[Choice], txn_id: int | None = None
+) -> dict[int, list[_Payment]]:
+    """Faktura → niepołączone płatności jej dostawcy albo sprzedawcy."""
+    media = {s: _payments(conn, s, txn_id) for s in {i.source for i in free} if s in VENDORS}
+    mail = _seller_payments(conn, [i for i in free if i.source == MAIL], txn_id)
+    return {i.id: media[i.source] for i in free if i.source in media} | mail
+
+
+def _free(conn: sqlite3.Connection, *, manual: bool = False) -> list[Choice]:
+    """Faktury do dopasowania: znane źródło albo poczta w PLN, dodatnia kwota, bez płatności; od
+    najnowszej. Poczta „do sprawdzenia” tylko przy wyborze ręcznym (`manual`)."""
+    rows = conn.execute(
+        "SELECT id, source, number, issued_on, due_on, amount, seller, currency, needs_review "
+        "FROM invoice WHERE id NOT IN (SELECT invoice_id FROM txn_invoice) "
+        "ORDER BY issued_on DESC, id DESC"
     )
     return [
         Choice(
@@ -135,24 +242,28 @@ def _free(conn: sqlite3.Connection) -> list[Choice]:
             date.fromisoformat(issued) if issued else None,
             date.fromisoformat(due) if due else None,
             Decimal(amount),
+            seller,
+            bool(review),
         )
-        for i, source, number, issued, due, amount in rows
-        if source in VENDORS and Decimal(amount) > 0
+        for i, source, number, issued, due, amount, seller, currency, review in rows
+        if Decimal(amount) > 0
+        and (source in VENDORS or (source == MAIL and currency == "PLN" and (manual or not review)))
     ]
 
 
 def unpaid(conn: sqlite3.Connection) -> list[Bill]:
-    """Faktury nieopłacone albo częściowo, z dodatnim „do zapłaty” (każde źródło), obecne w pliku
-    źródła; od najstarszego terminu. Sam brak powiązania nie wystarcza. Połączona z płatnością
-    zostaje tylko częściowo opłacona, gdy płatność jest mniejsza niż kwota faktury. Tylko PLN: inna
-    albo nieznana waluta nie może udawać złotych."""
+    """Faktury nieopłacone albo częściowo, z dodatnim „do zapłaty” (każde źródło poza pocztą),
+    obecne w pliku źródła; od najstarszego terminu. Sam brak powiązania nie wystarcza. Połączona
+    z płatnością zostaje tylko częściowo opłacona, gdy płatność jest mniejsza niż kwota faktury.
+    Tylko PLN: inna albo nieznana waluta nie może udawać złotych."""
     rows = conn.execute(
         "SELECT i.id, i.source, i.due_on, i.due_amount, i.status, i.amount, t.amount "
         "FROM invoice i LEFT JOIN txn_invoice l ON l.invoice_id = i.id "
         "LEFT JOIN txn t ON t.id = l.txn_id "
         "WHERE i.status IN ('nieoplacona', 'czesciowo') AND i.missing_since IS NULL "
-        "AND i.currency = 'PLN' "
-        "ORDER BY i.due_on, i.id"
+        "AND i.currency = 'PLN' AND i.source != ? "
+        "ORDER BY i.due_on, i.id",
+        (MAIL,),
     )
     return [
         Bill(int(i), source, date.fromisoformat(due) if due else None, Decimal(due_amount))
@@ -200,18 +311,31 @@ def _number_re(number: str) -> re.Pattern[str] | None:
     return re.compile(rf"(?<![^\W_]){body}(?![^\W_])", re.IGNORECASE)
 
 
+def _title_re(source: str, number: str) -> re.Pattern[str] | None:
+    """`_number_re` dla numeru, jakiego szukać w tytułach: poczta bez końcowego dopisku w nawiasie
+    (powtórzony numer u innego sprzedawcy)."""
+    if source == MAIL:
+        number = re.sub(r"\s\((?:[^()]|\([^()]*\))*\)\s*$", "", number)
+    return _number_re(number)
+
+
 def _names(pattern: re.Pattern[str] | None, payment: _Payment) -> bool:
     return pattern is not None and any(pattern.search(t) for t in payment.texts)
 
 
 def _amount_fits(invoice: Choice, payment: _Payment) -> bool:
-    """Kwota co do grosza (albo z opłatą dostawcy) i dzień w oknie od wystawienia do terminu + 3."""
+    """Kwota co do grosza (albo z opłatą dostawcy) i dzień w oknie od wystawienia do terminu + 3;
+    poczta: od wystawienia − 7 do późniejszej z dat (wystawienie, termin) + 3."""
     issued = invoice.issued_on
     if issued is None or payment.day is None:
         return False
-    if not issued <= payment.day <= (invoice.due_on or issued) + AFTER_DUE:
+    vendor = VENDORS.get(invoice.source)
+    first, last = issued, invoice.due_on or issued
+    if vendor is None:
+        first, last = issued - BEFORE_ISSUE, max(issued, last)
+    if not first <= payment.day <= last + AFTER_DUE:
         return False
-    fee = VENDORS[invoice.source].fee
+    fee = vendor.fee if vendor else None
     return payment.paid == invoice.amount or (
         fee is not None and payment.paid == invoice.amount + fee
     )
@@ -237,29 +361,34 @@ def _link_unique(conn: sqlite3.Connection, found: dict[int, list[int]]) -> dict[
 def match(conn: sqlite3.Connection) -> MatchResult:
     """Dwa przebiegi (po numerze, potem po kwocie). Transakcję otwiera wołający."""
     free = _free(conn)
-    payments = {s: _payments(conn, s) for s in {i.source for i in free}}
+    payments = _candidates(conn, free)
     rejected = _rejected(conn)
     by_number: dict[int, list[int]] = {}
     for i in free:
-        pattern = _number_re(i.number)
+        pattern = _title_re(i.source, i.number)
         by_number[i.id] = [
-            p.id for p in payments[i.source] if _names(pattern, p) and (p.id, i.id) not in rejected
+            p.id for p in payments[i.id] if _names(pattern, p) and (p.id, i.id) not in rejected
         ]
     linked = _link_unique(conn, by_number)
     used = set(linked.values())
 
     # płatność z numerem którejkolwiek faktury dostawcy nie łączy się po samej kwocie
-    plain: dict[str, list[_Payment]] = {}
-    for source, found in payments.items():
-        numbers = [
-            _number_re(str(n))
+    numbers = {
+        source: [
+            _title_re(source, str(n))
             for (n,) in conn.execute("SELECT number FROM invoice WHERE source = ?", (source,))
         ]
-        plain[source] = [
-            p for p in found if p.id not in used and not any(_names(n, p) for n in numbers)
-        ]
+        for source in {i.source for i in free}
+    }
     by_amount = {
-        i.id: [p.id for p in plain[i.source] if _amount_fits(i, p) and (p.id, i.id) not in rejected]
+        i.id: [
+            p.id
+            for p in payments[i.id]
+            if _amount_fits(i, p)
+            and p.id not in used
+            and (p.id, i.id) not in rejected
+            and not any(_names(n, p) for n in numbers[i.source])
+        ]
         for i in free
         if not by_number[i.id]  # z numerem w tytułach: tylko numer albo wybór użytkownika
     }
@@ -289,19 +418,26 @@ def links(conn: sqlite3.Connection, txn_ids: list[int] | None = None) -> dict[in
 
 
 def choices(conn: sqlite3.Connection, txn_id: int) -> list[Choice]:
-    """Wolne faktury pasujące do tej (niepołączonej) płatności dostawcy: numer albo kwota
-    w oknie, bez odrzuconych — wybór przy niejednoznacznych."""
-    found = {s: p[0] for s in VENDORS if (p := _payments(conn, s, txn_id))}
-    if not found:
+    """Wolne faktury do tego (niepołączonego) wydatku, bez odrzuconych. Najpierw te, których
+    dostawcę albo sprzedawcę płatność wskazuje (numer albo kwota w oknie); potem faktury z poczty
+    pasujące samą kwotą w oknie (np. płatność przez pośrednika)."""
+    expense = _expense(conn, txn_id)
+    if expense is None:
         return []
+    free = _free(conn, manual=True)
+    payments = _candidates(conn, free, txn_id)
     rejected = _rejected(conn)
-    return [
-        i
-        for i in _free(conn)
-        if i.source in found
-        and (txn_id, i.id) not in rejected
-        and (_names(_number_re(i.number), found[i.source]) or _amount_fits(i, found[i.source]))
-    ]
+    named: list[Choice] = []
+    by_amount: list[Choice] = []
+    for i in free:
+        if (txn_id, i.id) in rejected:
+            continue
+        pattern = _title_re(i.source, i.number)
+        if any(_names(pattern, p) or _amount_fits(i, p) for p in payments[i.id]):
+            named.append(i)
+        elif i.source == MAIL and _amount_fits(i, expense):
+            by_amount.append(i)
+    return named + by_amount
 
 
 def choose(conn: sqlite3.Connection, txn_id: int, invoice_id: int) -> bool:

@@ -36,6 +36,9 @@ def inv(
     status: str = "nieoplacona",
     gross: str | None = None,
     pdf: str | None = None,
+    seller: str | None = None,
+    currency: str = "PLN",
+    needs_review: bool = False,
 ) -> int:
     invoice = invoices.Invoice(
         source=source,
@@ -49,6 +52,9 @@ def inv(
         period_from=None,
         period_to=None,
         pdf=pdf,
+        seller=seller,
+        currency=currency,
+        needs_review=needs_review,
     )
     with ledger.transaction(conn):
         invoices.store(conn, [invoice])
@@ -550,8 +556,7 @@ def test_unpaid_linked_partial_without_due_amount(conn: sqlite3.Connection) -> N
 
 @pytest.mark.parametrize(("currency", "open_"), [("PLN", True), ("EUR", False), ("", False)])
 def test_unpaid_only_pln(conn: sqlite3.Connection, currency: str, open_: bool) -> None:
-    invoice = inv(conn, source="poczta")
-    conn.execute("UPDATE invoice SET currency = ?", (currency,))
+    invoice = inv(conn, currency=currency)
     assert [b.invoice_id for b in invoice_link.unpaid(conn)] == ([invoice] if open_ else [])
 
 
@@ -641,3 +646,470 @@ async def test_screen_overdue_needs_past_due(
     due_on = service.now().date() + timedelta(days=offset)
     inv(service.conn, due=due_on.isoformat())
     assert ("po terminie" in _results((await client.get("/faktury")).text)) is overdue
+
+
+# --- faktury z poczty (M38 E3) ---------------------------------------------------------------
+
+SELLER = "Testex Sp. z o.o."
+
+
+def mail(
+    conn: sqlite3.Connection,
+    number: str = NUMBER,
+    amount: str = "100.00",
+    *,
+    seller: str | None = SELLER,
+    issued: str | None = "2026-09-01",
+    due: str | None = "2026-09-15",
+    status: str = "oplacona",
+    currency: str = "PLN",
+    needs_review: bool = False,
+) -> int:
+    return inv(
+        conn,
+        number,
+        amount,
+        source="poczta",
+        issued=issued,
+        due=due,
+        status=status,
+        seller=seller,
+        currency=currency,
+        needs_review=needs_review,
+    )
+
+
+def buy(
+    conn: sqlite3.Connection,
+    amount: str = "-100.00",
+    description: str = "TESTEX ZAKUP",
+    counterparty: str | None = None,
+    *,
+    day: str = "2026-09-10",
+    **extra: object,
+) -> int:
+    return pay(conn, amount, description, counterparty, day=day, **extra)
+
+
+def offered(conn: sqlite3.Connection, txn_id: int) -> list[int]:
+    return [c.id for c in invoice_link.choices(conn, txn_id)]
+
+
+@pytest.mark.parametrize(
+    ("seller", "patterns"),
+    [
+        (None, ()),
+        ("", ()),
+        ("Testex", ("TESTEX",)),
+        ("Żółć-Test Spółka z o.o.", ("ZOLC-TEST", "ZOLCTEST")),
+        ("X-KOM sp. z o.o.", ("X-KOM", "XKOM")),
+        ("A-BC SA", ()),
+        ("Abc Ab 12", ()),
+        ("Testex Testex", ("TESTEX",)),
+        ("Sklep Online Polska Spółka Akcyjna", ()),
+        (
+            "SPOL POLAND JAWNA CYWILNA LIMITED GMBH SKLEPY SHOP STORE FIRMA "
+            "PRZEDSIEBIORSTWO HANDLOWE HANDLOWO USLUGOWE USLUGOWY USLUGI GRUPA GROUP CENTRUM "
+            "CENTER INTERNATIONAL EUROPE SERVICE SERVICES COMPANY HOLDING",
+            (),
+        ),
+    ],
+)
+def test_seller_patterns(seller: str | None, patterns: tuple[str, ...]) -> None:
+    assert invoice_link.seller_patterns(seller) == patterns
+
+
+@pytest.mark.parametrize("stem", ["ODPOWIEDZ", "OGRANICZ", "KOMANDYT"])
+def test_seller_legal_form_stems_are_generic(stem: str) -> None:
+    assert invoice_link.seller_patterns(f"Testex {stem}XYZ {stem}") == ("TESTEX",)
+    assert invoice_link.seller_patterns(f"Testex X{stem}") == ("TESTEX", f"X{stem}")
+
+
+def test_seller_aliases() -> None:
+    assert invoice_link.seller_patterns("TERG SA") == ("TERG", "MEDIA EXPERT", "MEDIAEXPERT")
+    assert invoice_link.seller_patterns("Euronet sp. z o.o.") == (
+        "EURONET",
+        "RTV EURO",
+        "EURO RTV",
+    )
+    assert invoice_link.seller_patterns("Martins SA") == ("MARTINS", "BIEDRONKA")
+
+
+def test_alias_links(conn: sqlite3.Connection) -> None:
+    invoice = mail(conn, seller="TERG SA")
+    t = buy(conn, description="MEDIAEXPERT 12 MIASTO A")
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: invoice}
+
+
+@pytest.mark.parametrize(
+    ("description", "counterparty", "merchant"),
+    [
+        ("zakup TESTEX 12", None, None),
+        ("przelew", "Testex Sp. z o.o.", None),
+        ("przelew", None, "Testex"),
+        ("BRAMKA*TESTEXPOL", None, None),
+    ],
+)
+def test_mail_links_by_amount(
+    conn: sqlite3.Connection, description: str, counterparty: str | None, merchant: str | None
+) -> None:
+    invoice = mail(conn)
+    t = buy(conn, "-100.00", description, counterparty, merchant=merchant)
+    assert match(conn) == invoice_link.MatchResult(1, 0, 0)
+    assert pairs(conn) == {t: invoice} and status(conn, t) == "auto"
+
+
+@pytest.mark.parametrize("amount", ["-100.01", "-99.99", "-101.24"])
+def test_mail_amount_must_be_exact(conn: sqlite3.Connection, amount: str) -> None:
+    mail(conn)
+    t = buy(conn, amount)
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert offered(conn, t) == []
+
+
+@pytest.mark.parametrize(
+    ("day", "issued", "due", "linked"),
+    [
+        ("2026-08-24", "2026-09-01", "2026-09-15", 0),
+        ("2026-08-25", "2026-09-01", "2026-09-15", 1),
+        ("2026-09-18", "2026-09-01", "2026-09-15", 1),
+        ("2026-09-19", "2026-09-01", "2026-09-15", 0),
+        ("2026-09-04", "2026-09-01", None, 1),
+        ("2026-09-05", "2026-09-01", None, 0),
+        ("2026-09-04", "2026-09-01", "2026-08-20", 1),  # termin przed wystawieniem
+        ("2026-09-05", "2026-09-01", "2026-08-20", 0),
+        ("2026-09-10", None, "2026-09-15", 0),
+    ],
+)
+def test_mail_date_window(
+    conn: sqlite3.Connection, day: str, issued: str | None, due: str | None, linked: int
+) -> None:
+    mail(conn, issued=issued, due=due)
+    t = buy(conn, day=day)
+    assert match(conn).linked == linked
+    if not linked:
+        assert offered(conn, t) == []
+
+
+def test_mail_without_issue_date_links_by_number(conn: sqlite3.Connection) -> None:
+    invoice = mail(conn, issued=None)
+    t = buy(conn, "-1.00", f"TESTEX {NUMBER}")
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: invoice}
+
+
+@pytest.mark.parametrize("description", ["SUPERTESTEX", "4TESTEX", "TES TEX", "SKLEP X"])
+def test_mail_pattern_must_start_a_word(conn: sqlite3.Connection, description: str) -> None:
+    invoice = mail(conn)
+    t = buy(conn, description=description)
+    named = buy(conn, "-1.00", f"{description} {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert offered(conn, t) == [invoice]  # ręcznie po samej kwocie
+    assert offered(conn, named) == []  # numer liczy się tylko u sprzedawcy
+
+
+@pytest.mark.parametrize("description", ["XKOM MIASTO A", "x-kom.pl"])
+def test_mail_hyphenated_seller(conn: sqlite3.Connection, description: str) -> None:
+    mail(conn, seller="X-KOM sp. z o.o.")
+    buy(conn, "-100.00", "KOM X", day="2026-09-11")
+    t = buy(conn, description=description)
+    assert match(conn).linked == 1
+    assert list(pairs(conn)) == [t]
+
+
+@pytest.mark.parametrize("seller", [None, "Sklep Online Polska", "AB SA"])
+def test_mail_without_patterns_is_skipped(conn: sqlite3.Connection, seller: str | None) -> None:
+    invoice = mail(conn, seller=seller)
+    t = buy(conn, description=f"SKLEP ONLINE POLSKA AB {NUMBER}")
+    named = buy(conn, "-1.00", f"SKLEP ONLINE POLSKA AB za {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert offered(conn, t) == [invoice] and offered(conn, named) == []
+
+
+def _visits(conn: sqlite3.Connection, payees: list[str | None], column: str) -> None:
+    for n, payee in enumerate(payees):
+        extra: dict[str, Any] = {column: payee}
+        pay(conn, f"-{n + 1}.11", "SKLEP X MIASTOWO", **extra)
+
+
+@pytest.mark.parametrize("column", ["merchant", "counterparty_name"])
+@pytest.mark.parametrize(
+    ("payees", "linked"),
+    [
+        ([f"Punkt {n}" for n in range(11)], 0),  # ponad 10 różnych odbiorców: pospolity
+        ([f"Punkt {n}" for n in range(10)], 1),
+        (["Punkt A"] * 200, 1),  # częsty sklep: jeden odbiorca
+        ([f"Punkt {n}" for n in range(10)] + [None, "", "  "] * 20, 1),  # bez odbiorcy
+        ([f"Punkt {n}" for n in range(9)] + ["Żabcia", "ZABCIA", "zabcia "], 1),  # po `fold`
+    ],
+)
+def test_mail_common_pattern_by_distinct_payees(
+    conn: sqlite3.Connection, column: str, payees: list[str | None], linked: int
+) -> None:
+    invoice = mail(conn, seller="Miastowo")
+    t = buy(conn, description="SKLEP X MIASTOWO")
+    _visits(conn, payees, column)
+    assert match(conn).linked == linked
+    assert pairs(conn) == ({t: invoice} if linked else {})
+
+
+def test_mail_payee_is_merchant_before_counterparty(conn: sqlite3.Connection) -> None:
+    mail(conn, seller="Miastowo")
+    buy(conn, description="SKLEP X MIASTOWO")
+    for n in range(30):
+        buy(conn, f"-{n + 1}.11", "SKLEP X MIASTOWO", f"Konto {n}", merchant="Punkt A")
+    assert match(conn).linked == 1
+
+
+def test_mail_common_pattern_leaves_other_patterns(conn: sqlite3.Connection) -> None:
+    invoice = mail(conn, seller="Testex Miastowo")
+    t = buy(conn)
+    for n in range(30):
+        buy(conn, f"-{n + 1}.11", "SKLEP X MIASTOWO", merchant=f"Punkt {n}")
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: invoice}
+
+
+def test_mail_two_payments_are_left_to_user(conn: sqlite3.Connection) -> None:
+    invoice = mail(conn)
+    first = buy(conn, day="2026-09-05")
+    second = buy(conn, day="2026-09-06")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+    assert offered(conn, first) == [invoice] and offered(conn, second) == [invoice]
+
+
+def test_mail_two_invoices_are_left_to_user(conn: sqlite3.Connection) -> None:
+    a = mail(conn)
+    b = mail(conn, "FV/TEST/1002/26", issued="2026-09-02")
+    t = buy(conn)
+    assert match(conn) == invoice_link.MatchResult(0, 2, 0)
+    assert offered(conn, t) == [b, a]
+    with ledger.transaction(conn):
+        assert invoice_link.choose(conn, t, a)
+    assert pairs(conn) == {t: a} and status(conn, t) == "chosen"
+
+
+def test_mail_needs_review_only_by_hand(conn: sqlite3.Connection) -> None:
+    invoice = mail(conn, needs_review=True)
+    t = buy(conn)
+    named = buy(conn, "-1.00", f"TESTEX {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 0)
+    assert offered(conn, t) == [invoice] and offered(conn, named) == [invoice]
+    assert invoice_link.choices(conn, t)[0].needs_review is True
+    with ledger.transaction(conn):
+        assert invoice_link.choose(conn, t, invoice)
+    assert pairs(conn) == {t: invoice}
+
+
+@pytest.mark.parametrize("currency", ["EUR", ""])
+def test_mail_other_currency_never(conn: sqlite3.Connection, currency: str) -> None:
+    invoice = mail(conn, currency=currency)
+    t = buy(conn)
+    named = buy(conn, "-100.00", f"TESTEX {NUMBER}", day="2026-09-11")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 0)
+    assert offered(conn, t) == [] and offered(conn, named) == []
+    with ledger.transaction(conn):
+        assert not invoice_link.choose(conn, named, invoice)
+
+
+@pytest.mark.parametrize("amount", ["0.00", "-100.00"])
+def test_mail_non_positive_is_skipped(conn: sqlite3.Connection, amount: str) -> None:
+    mail(conn, amount=amount)
+    t = buy(conn, "-100.00", f"TESTEX {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 0)
+    assert offered(conn, t) == []
+
+
+def test_mail_number_links_at_any_amount_and_date(conn: sqlite3.Connection) -> None:
+    invoice = mail(conn)
+    t = buy(conn, "-130.00", "TESTEX fv-test-1001-26", day="2026-12-30")
+    plain = buy(conn)  # faktura z numerem w tytułach: po kwocie się nie łączy
+    assert match(conn) == invoice_link.MatchResult(1, 0, 0)
+    assert pairs(conn) == {t: invoice} and plain not in pairs(conn)
+
+
+def test_mail_number_needs_seller_payment(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    buy(conn, "-100.00", f"SKLEP X {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+
+
+def test_mail_payment_naming_any_invoice_not_by_amount(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    mail(conn, "FV/TEST/9999/26", "7.00", seller="Inny Dostawca", needs_review=True)
+    t = buy(conn, description="TESTEX FV/TEST/9999/26")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert pairs(conn) == {} and len(offered(conn, t)) == 1
+
+
+def test_mail_ambiguous_by_number_is_not_linked_by_amount(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    buy(conn, "-60.00", f"TESTEX {NUMBER}")
+    buy(conn, "-40.00", f"TESTEX {NUMBER}")
+    buy(conn)
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+@pytest.mark.parametrize("seller", ["Test'ex 100% ;DROP TABLE txn; --", "Testex'); -- %"])
+def test_mail_seller_with_sql_characters(conn: sqlite3.Connection, seller: str) -> None:
+    invoice = mail(conn, seller=seller)
+    other = buy(conn, "-100.00", "SKLEP X", day="2026-09-11")
+    t = buy(conn, description=seller)
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: invoice}
+    assert offered(conn, other) == []
+    assert conn.execute("SELECT count(*) FROM txn").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("title", ["TESTEX ZAKUP", f"TESTEX {NUMBER}"])
+def test_mail_unlinked_pair_does_not_return(conn: sqlite3.Connection, title: str) -> None:
+    mail(conn)
+    t = buy(conn, description=title)
+    assert match(conn).linked == 1
+    with ledger.transaction(conn):
+        invoice_link.unlink(conn, t)
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert offered(conn, t) == []
+
+
+def test_mail_income_own_transfer_pending_and_linked(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    ids = [
+        buy(conn, "100.00", f"TESTEX zwrot {NUMBER}"),
+        buy(conn, day="2026-09-11", transfer_group="t1"),
+        buy(conn, day="2026-09-12", status="PDNG"),
+    ]
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert all(offered(conn, t) == [] for t in ids)
+    t = buy(conn)
+    assert match(conn).linked == 1
+    mail(conn, "FV/TEST/1002/26")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert offered(conn, t) == []
+
+
+def test_mail_is_not_unpaid(conn: sqlite3.Connection) -> None:
+    mail(conn, status="nieoplacona")
+    mail(conn, "FV/TEST/1002/26", status="czesciowo")
+    media = inv(conn)
+    assert [b.invoice_id for b in invoice_link.unpaid(conn)] == [media]
+
+
+def test_mail_and_media_do_not_disturb(conn: sqlite3.Connection) -> None:
+    media = inv(conn)
+    shop = mail(conn, "FV/TEST/2001/26")
+    a = pay(conn)
+    b = buy(conn)
+    assert match(conn) == invoice_link.MatchResult(2, 0, 0)
+    assert pairs(conn) == {a: media, b: shop}
+
+
+def test_payment_fitting_media_and_mail_is_ambiguous(conn: sqlite3.Connection) -> None:
+    media = inv(conn)
+    shop = mail(conn, "FV/TEST/2001/26")
+    t = pay(conn, description="TAURON przez TESTEX")
+    assert match(conn) == invoice_link.MatchResult(0, 2, 0)
+    assert sorted(offered(conn, t)) == sorted([media, shop])
+
+
+def test_choice_label(conn: sqlite3.Connection) -> None:
+    media = inv(conn, seller="Tauron Obsługa Testowa")
+    shop = mail(conn, "FV/TEST/2001/26")
+    t = pay(conn, description="TAURON przez TESTEX")
+    labels = {c.id: c.label for c in invoice_link.choices(conn, t)}
+    assert labels == {media: "Tauron", shop: SELLER}
+
+
+def test_match_reads_expenses_once(conn: sqlite3.Connection) -> None:
+    for n in range(5):
+        mail(conn, f"FV/TEST/30{n:02}/26", f"{n + 1}0.00", seller=f"Dostawca{n}")
+        buy(conn, f"-{n + 1}0.00", f"DOSTAWCA{n}")
+    seen: list[str] = []
+    conn.set_trace_callback(seen.append)
+    assert match(conn).linked == 5
+    conn.set_trace_callback(None)
+    assert len([q for q in seen if q.startswith("SELECT") and "FROM txn WHERE" in q]) == 1
+
+
+async def test_transactions_mail_choice_chip(client: httpx.AsyncClient, service: Service) -> None:
+    long = "Testex " + "Bardzo Rozwlekla Nazwa " * 4 + "KONIEC"
+    a = mail(service.conn, seller=long, needs_review=True)
+    mail(service.conn, "FV/TEST/1002/26", seller="Testex Dwa")
+    t = buy(service.conn)
+    editor = (await client.get(f"/transactions/{t}/category")).text
+    chips = {
+        chip.split("}'", 1)[0]: chip.split(">", 1)[1]
+        for chip in (
+            part.split("</button>", 1)[0] for part in editor.split('hx-vals=\'{"invoice_id": ')[1:]
+        )
+    }
+    review, clean = chips[str(a)], next(v for k, v in chips.items() if k != str(a))
+    assert "Testex Bardzo" in review and "…" in review and "KONIEC" not in review
+    assert " · do sprawdzenia" in review
+    assert "Testex Dwa" in clean and "do sprawdzenia" not in clean
+    r = await client.post(f"/transactions/{t}/invoice", data={"invoice_id": str(a)})
+    assert ">faktura</a>" in r.text and pairs(service.conn) == {t: a}
+
+
+@pytest.mark.parametrize("suffix", [" (Testex)", " (Testex (Oddzial A))"])
+def test_mail_number_ignores_seller_suffix(conn: sqlite3.Connection, suffix: str) -> None:
+    invoice = mail(conn, f"AB/123/26{suffix}")
+    t = buy(conn, "-1.00", "TESTEX AB-123-26", day="2026-12-30")
+    assert offered(conn, t) == [invoice]
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: invoice}
+
+
+def test_mail_suffixed_number_blocks_amount_pass(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    mail(conn, "AB/123/26 (Testex)", "7.00", seller="Inny Dostawca")
+    buy(conn, description="TESTEX AB/123/26")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 2)
+
+
+def test_media_number_keeps_suffix(conn: sqlite3.Connection) -> None:
+    inv(conn, "AB/123/26 (Testex)")
+    t = pay(conn, "-1.00", "TAURON AB/123/26")
+    assert match(conn).linked == 0
+    assert offered(conn, t) == []
+
+
+@pytest.mark.parametrize("seller", [SELLER, None, "AB SA"])
+@pytest.mark.parametrize("review", [False, True])
+def test_mail_choice_by_amount_without_seller_name(
+    conn: sqlite3.Connection, seller: str | None, review: bool
+) -> None:
+    invoice = mail(conn, seller=seller, needs_review=review)
+    t = buy(conn, description="BRAMKA PLATNOSCI 123")
+    assert match(conn).linked == 0
+    assert offered(conn, t) == [invoice]
+    with ledger.transaction(conn):
+        assert invoice_link.choose(conn, t, invoice)
+    assert pairs(conn) == {t: invoice} and status(conn, t) == "chosen"
+    mail(conn, "FV/TEST/1002/26", seller=seller)
+    assert offered(conn, t) == []  # transakcja ma już fakturę
+    with ledger.transaction(conn):
+        invoice_link.unlink(conn, t)
+    assert invoice not in offered(conn, t)
+
+
+def test_mail_choices_put_named_seller_first(conn: sqlite3.Connection) -> None:
+    named = mail(conn, issued="2026-09-01")
+    other = mail(conn, "FV/TEST/1002/26", issued="2026-09-05", seller="Inny Dostawca")
+    media = inv(conn, "FV/TEST/1003/26", issued="2026-08-30")
+    t = buy(conn)
+    assert offered(conn, t) == [named, other]  # media tylko u swojego dostawcy
+    assert media not in offered(conn, t)
+
+
+@pytest.mark.parametrize(
+    "extra", [{"transfer_group": "t1"}, {"status": "PDNG"}, {"amount": "100.00"}]
+)
+def test_mail_choice_without_name_needs_expense(
+    conn: sqlite3.Connection, extra: dict[str, str]
+) -> None:
+    mail(conn)
+    t = buy(conn, extra.pop("amount", "-100.00"), "BRAMKA", **extra)
+    assert offered(conn, t) == []
+    assert offered(conn, 999) == []
