@@ -87,7 +87,7 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 |---|---|
 | E0a skrypt Google | zrobione 2026-12-04: wdrożony przez usera, serwer łączy się z aplikacją |
 | E0b próbka | zrobione 2026-12-04 na części historii (backfill trwa, co godzinę) |
-| E0c pomiar odczytu | — |
+| E0c pomiar odczytu | zrobione 2026-12-04: GO dla LLM (kwoty 20/20, parser 17/20), `docs/POMIAR_M38_odczyt.md` |
 | E1 stack | — |
 | E2 import | — |
 | E3 dopasowanie | — |
@@ -116,3 +116,9 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 - Dla E1: duplikaty plików są częste (dedup po sumie kontrolnej i po numerze; faktura i potwierdzenie
   zapłaty bywają osobno), korekty heurystyka odrzuca (do rozstrzygnięcia).
 - Dla E0c: wzorzec ok. 20 faktur czyta Claude (zgoda usera). PDF-y próbki: `~/dev/faktury-spike/pdf`.
+
+## Wyniki E0c i wnioski dla E1
+
+- Pomiar: `docs/POMIAR_M38_odczyt.md`. Kod: `/truenas/stacks/faktury-sklepy/{parser.py,e0c.py}`.
+- E1: LLM czyta, parser potwierdza kwotę (zgodne = pewne, inaczej „do sprawdzenia”); walidacja każdego pola
+  z LLM; przesiew przed LLM nie może gubić wizualizacji KSeF.
