@@ -92,7 +92,7 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 | E2 import | zrobione 2026-12-04: `db260a9`, migracja 035, verifier APPROVE, 1688 testów, `docs/PLAN_M38_E2.md` |
 | E3 dopasowanie | zrobione 2026-12-04: `148e7ee`, verifier APPROVE, 1777 testów, `docs/PLAN_M38_E3.md` |
 | E4 archiwum | zrobione 2026-12-04: `dfe293a`, verifier APPROVE, 1799 testów, 390 px bez poziomego przewijania (kopia księgi), `docs/PLAN_M38_E4.md` |
-| Wydanie | — |
+| Wydanie | zrobione 2026-12-04: **0.80.1** (0.80.0 nieinstalowalne), CI zielone, 1807 testów, sprawdzone przez Ingress |
 
 ## Uwagi E0a
 
@@ -164,3 +164,15 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 
 - Panel dev na świeżej kopii księgi: 150 faktur, 21 z poczty (wszystkie z pozycjami); 390 i 1280 px bez
   poziomego przewijania; wyszukiwanie na żywo działa. Dalej: `simplify` → `code-review` → `release`.
+
+## Wydanie i weryfikacja (2026-12-04) — roadmapa zamknięta
+
+- Po przeglądzie: numer o kształcie daty nie łączy faktury z poczty, dopasowanie tylko do wydatków w PLN, ucięty
+  dopisek numeru, bez różnicy po zmianie waluty, przycisk faktury zawija się na telefonie.
+- 0.80.0: CI padło, bo świeże `opentelemetry-api` 1.46.0 psuje każde żądanie FastAPI; nie instalowane.
+  0.80.1 przypina 1.45.3.
+- Na żywo (Ingress, 390 px): 150 faktur, 21 z poczty (10 PLN, 4 do sprawdzenia), 2 połączone, PDF się otwiera,
+  link „faktura” przy transakcji, brak poziomego przewijania i błędów w konsoli.
+- Historia z Gmaila dalej się dociąga (w Google czekały 74 maile, na Dysku 435 plików).
+- Pominięte uwagi przeglądu: jedno słowo z nazwy sprzedawcy wystarcza do dopasowania (np. imię przy
+  jednoosobowej działalności); brak limitu liczby pozycji i długości nazwy.
