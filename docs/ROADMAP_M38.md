@@ -91,7 +91,7 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 | E1 stack | zrobione 2026-12-04: działa, klucz w Advanced SSH, pierwsza wysyłka na host (21 faktur), 11 testów |
 | E2 import | zrobione 2026-12-04: `db260a9`, migracja 035, verifier APPROVE, 1688 testów, `docs/PLAN_M38_E2.md` |
 | E3 dopasowanie | zrobione 2026-12-04: `148e7ee`, verifier APPROVE, 1777 testów, `docs/PLAN_M38_E3.md` |
-| E4 archiwum | — |
+| E4 archiwum | zrobione 2026-12-04: `dfe293a`, verifier APPROVE, 1799 testów, 390 px bez poziomego przewijania (kopia księgi), `docs/PLAN_M38_E4.md` |
 | Wydanie | — |
 
 ## Uwagi E0a
@@ -159,3 +159,8 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 - Świeża kopia księgi, 2026-12-04: 21 faktur z poczty, 10 w PLN; 2 połączone automatycznie (obie
   sprawdzone ręcznie, poprawne), 4 do wyboru ręcznie, 4 bez płatności na tę kwotę. Zero błędnych par.
 - Historia z Gmaila dalej się dociąga: liczby sprawdzić ponownie przy wydaniu.
+
+## Uwagi E4
+
+- Panel dev na świeżej kopii księgi: 150 faktur, 21 z poczty (wszystkie z pozycjami); 390 i 1280 px bez
+  poziomego przewijania; wyszukiwanie na żywo działa. Dalej: `simplify` → `code-review` → `release`.
