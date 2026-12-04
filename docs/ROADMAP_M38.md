@@ -90,7 +90,7 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 | E0c pomiar odczytu | zrobione 2026-12-04: GO dla LLM (kwoty 20/20, parser 17/20), `docs/POMIAR_M38_odczyt.md` |
 | E1 stack | zrobione 2026-12-04: działa, klucz w Advanced SSH, pierwsza wysyłka na host (21 faktur), 11 testów |
 | E2 import | zrobione 2026-12-04: `db260a9`, migracja 035, verifier APPROVE, 1688 testów, `docs/PLAN_M38_E2.md` |
-| E3 dopasowanie | — |
+| E3 dopasowanie | zrobione 2026-12-04: `148e7ee`, verifier APPROVE, 1777 testów, `docs/PLAN_M38_E3.md` |
 | E4 archiwum | — |
 | Wydanie | — |
 
@@ -149,3 +149,13 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
   ani `needs_review` — to robi E3.
 - Do E4 (kosmetyka): nieznana waluta pokazuje samą liczbę; karta mówi „Faktury Z poczty: …” (wielkie „Z”).
 - CHANGELOG uzupełnić przy wydaniu (nie ma sekcji niewydanych zmian).
+
+## Uwagi E3 (dla E4)
+
+- Zmiany ponad plan (po próbie na kopii księgi): wzorzec jest pospolity dopiero przy >10 różnych odbiorcach
+  (próg po częstości gubił często odwiedzane sklepy); formy prawne pomijane po rdzeniu; numer poczty
+  szukany bez dopisku w nawiasie; ręczny wybór oferuje fakturę z poczty także po samej kwocie w oknie
+  (płatność przez pośrednika), automat nadal wymaga nazwy.
+- Świeża kopia księgi, 2026-12-04: 21 faktur z poczty, 10 w PLN; 2 połączone automatycznie (obie
+  sprawdzone ręcznie, poprawne), 4 do wyboru ręcznie, 4 bez płatności na tę kwotę. Zero błędnych par.
+- Historia z Gmaila dalej się dociąga: liczby sprawdzić ponownie przy wydaniu.

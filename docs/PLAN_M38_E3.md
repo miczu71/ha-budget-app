@@ -26,8 +26,8 @@ dokładasz tam przypadek „poczta poza prognozą/kartami”. Nic więcej.
   ODPOWIEDZIALNOSCI AKCYJNA JAWNA CYWILNA LIMITED GMBH SKLEP SKLEPY SHOP STORE ONLINE FIRMA
   PRZEDSIEBIORSTWO HANDLOWE HANDLOWO USLUGOWE USLUGOWY USLUGI GRUPA GROUP CENTRUM CENTER INTERNATIONAL EUROPE
   SERVICE SERVICES COMPANY HOLDING;
-- wzorzec pospolity (np. nazwa miejscowości z opisów płatności kartą) pomijany bez listy: występuje na początku
-  słowa w więcej niż 5% wszystkich wydatków i w więcej niż 20 wydatkach;
+- wzorzec pospolity (np. nazwa miejscowości z opisów płatności kartą) pomijany bez listy: jego płatności
+  mają więcej niż 10 różnych odbiorców (zmienione po próbie na kopii księgi, zob. ROADMAP „Uwagi E3”);
 - aliasy nazwa prawna → marka, słownik w kodzie (klucz: wzorzec z listy powyżej, wartość: dodatkowe wzorce):
   TERG → „MEDIA EXPERT”, „MEDIAEXPERT”; EURONET → „RTV EURO”, „EURO RTV”; MARTINS → „BIEDRONKA”;
 - brak sprzedawcy albo żadnego wzorca → faktury nie łączymy i nie proponujemy.
