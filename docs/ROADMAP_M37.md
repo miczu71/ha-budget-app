@@ -31,9 +31,11 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 
 | Etap | Stan |
 |---|---|
-| E0 sondy | (a) i (c) zrobione 2026-12-04; (b) czeka na wpis klucza w Advanced SSH |
-| E1 eksport pv_roi | w toku |
-| E2–E7 | do zrobienia |
+| E0 sondy | (a) i (c) zrobione 2026-12-04; (b) czeka na wpis klucza w Advanced SSH (user) |
+| E1 eksport pv_roi | zrobione: pv_roi `f40ba35` (lokalnie), 1686 passed, verifier APPROVE |
+| E1-release | następny |
+| E2 MPWiK | kod w stacku i obraz zbudowany 2026-12-04, 47/47 PDF w cache; wysyłka czeka na klucz (E0b) |
+| E3–E7 | do zrobienia |
 
 ## Wyniki E0
 
@@ -106,3 +108,12 @@ robię sam (stack i sondy).
 - Dev Budżetu (`~/budget_dev`): kopia księgi i podstawiony `/share`, dopasowanie do historycznych płatności.
 - Po wydaniu przez Ingress (Playwright): ekran „Faktury” z oboma źródłami i otwierającym się PDF-em,
   ostatnia płatność MPWiK i Tauronu z fakturą, „Do wypłaty” i dzwonek zgodne ze statusami.
+
+## Uwagi po E1/E2
+
+- E1, nieblokujące (verifier): nieudane pobrania PDF zjadają limit 15 na przebieg; `invoice_feed` ma
+  status OK także przy `pdf_failed > 0`; `EbokLoginBlocked` przy PDF zastępuje wynik joba.
+- E2: kwota przelewu MPWiK to surowe `do_zaplaty` (bywa wyższe od `brutto` o odsetki). Wysyłka jest
+  w `invoice_feed.py` wołanym z `fetch_billing.py` (zamiast kroku w `run.sh`). Cache i stan wysyłki:
+  `data/mpwik/faktury` (`pushed.json`; usunięcie = ponowna wysyłka). Rollback: kopie
+  `*.bak-20261204-0757` w stacku i obraz `mpwik-mpwik:pre-faktury`.
