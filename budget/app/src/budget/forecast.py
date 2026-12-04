@@ -12,18 +12,21 @@ do salda — jak wydatki tego dnia, M21);
 bez takiej serii horyzont kończy się z miesiącem. Saldo na dzień wypłaty jest przed jej
 wpłynięciem, bo tam leży dno. Termin wypłaty w miesiącu można przestawić ręcznie (M21 E1,
 `schedule.set_override`).
+Nieopłacone faktury (M37 E5) schodzą w terminie (zaległe i bez terminu dziś); faktura z terminem
+zastępuje szacunek najbliższego terminu serii swojego dostawcy.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
 
-from budget import card, flex, ledger, money, piggy
+from budget import card, flex, invoice_link, ledger, money, piggy
+from budget.invoice_link import Bill
 from budget.recurring import schedule
 from budget.snapshot import Snapshot
 from budget.spending import add_months, month_start
@@ -56,17 +59,22 @@ class Balances:
 @dataclass(frozen=True)
 class Event:
     day: date  # dzień w prognozie: termin serii, a spóźnione liczą się dziś
-    due: schedule.Due | None  # None = planowany przelew do skarbonek (M10 E1)
+    due: schedule.Due | None  # None = faktura albo planowany przelew do skarbonek (M10 E1)
     amount: Decimal  # ze znakiem: wydatek ujemny, wpływ dodatni
     covered: bool = False  # wydatek serii pokryty saldem skarbonki — w prognozie 0
     held: bool = False  # wydatek serii już zdjęty z dostępnego salda przez bank — w prognozie 0
+    bill: Bill | None = None  # nieopłacona faktura (M37 E5)
 
     @property
     def label(self) -> str:
+        if self.bill:
+            return f"Faktura {self.bill.label}"
         return self.due.series.name if self.due else PIGGY_LABEL
 
     @property
     def href(self) -> str:
+        if self.bill:
+            return "/faktury"
         return f"/recurring/{self.due.series.id}" if self.due else "/piggy"
 
 
@@ -114,6 +122,11 @@ class Projection:
     low: Decimal = ZERO
     low_day: date | None = None
     piggy_out: Decimal = ZERO  # nieprzelane odłożenie do skarbonek w tym okresie (M10 E1)
+    bills: list[Bill] = field(default_factory=list)  # faktury liczone w prognozie, jak `outflows`
+
+    @property
+    def bills_total(self) -> Decimal:
+        return sum((b.amount for b in self.bills), ZERO)
 
     @property
     def series_out(self) -> Decimal:
@@ -269,11 +282,11 @@ def _counts_as_inflow(d: schedule.Due, today: date) -> bool:
     return d.status == schedule.LATE and today - d.due <= LATE_INFLOW_GRACE
 
 
-def held(dues: Sequence[schedule.Due], pending: Decimal, as_of: date) -> frozenset[int]:
-    """Serie wydatkowe, które bank już zdjął z dostępnego salda, a jeszcze ich nie zaksięgował:
-    termin nie później niż w dniu migawki, a kwota mieści się w `pending` (ITBD − ITAV, reszta
-    to autoryzacje kartą). Kolejno wg terminów; taka, która się nie mieści, zostaje w prognozie."""
-    out: set[int] = set()
+def _held_dues(
+    dues: Sequence[schedule.Due], pending: Decimal, as_of: date
+) -> tuple[list[schedule.Due], Decimal]:
+    """Terminy wydatkowe zdjęte już z salda (patrz `held`) i reszta `pending` po nich."""
+    out: list[schedule.Due] = []
     left = pending
     for d in sorted(dues, key=lambda d: (d.due or as_of, d.series.name)):
         if (
@@ -283,9 +296,59 @@ def held(dues: Sequence[schedule.Due], pending: Decimal, as_of: date) -> frozens
             and d.due <= as_of
             and d.series.expected_amount <= left
         ):
-            out.add(d.series.id)
+            out.append(d)
             left -= d.series.expected_amount
+    return out, left
+
+
+def held(dues: Sequence[schedule.Due], pending: Decimal, as_of: date) -> frozenset[int]:
+    """Serie wydatkowe, które bank już zdjął z dostępnego salda, a jeszcze ich nie zaksięgował:
+    termin nie później niż w dniu migawki, a kwota mieści się w `pending` (ITBD − ITAV, reszta
+    to autoryzacje kartą). Kolejno wg terminów; taka, która się nie mieści, zostaje w prognozie."""
+    return frozenset(d.series.id for d in _held_dues(dues, pending, as_of)[0])
+
+
+def held_bills(
+    bills: Sequence[Bill], dues: Sequence[schedule.Due], pending: Decimal, as_of: date
+) -> frozenset[int]:
+    """Faktury już zdjęte z salda: jak `held`, w tym, co z `pending` zostało po seriach z `dues`.
+    Faktura bez terminu nie jest brana."""
+    left = _held_dues(dues, pending, as_of)[1]
+    out: set[int] = set()
+    dated = [(b.due_on, b.invoice_id, b) for b in bills if b.due_on and b.due_on <= as_of]
+    for _, invoice_id, b in sorted(dated, key=lambda p: p[:2]):
+        if b.amount <= left:
+            out.add(invoice_id)
+            left -= b.amount
     return frozenset(out)
+
+
+def replace_estimates(
+    dues: Sequence[schedule.Due], bills: Sequence[Bill], vendors: Mapping[int, str]
+) -> tuple[list[schedule.Due], dict[int, int]]:
+    """Faktura z terminem zastępuje szacunek: najbliższy jej terminu (do `schedule.MATCH_DAYS` dni)
+    oczekiwany albo spóźniony termin serii wydatkowej jej dostawcy (`vendors`: seria → źródło).
+    Zwraca pozostałe terminy i mapę: faktura → zastąpiona seria. Kilka faktur może trafić w ten
+    sam termin — znika raz."""
+    gone: set[int] = set()  # pozycje w `dues`
+    replaced: dict[int, int] = {}
+    for b in bills:
+        if b.due_on is None:
+            continue
+        near = [
+            (abs((d.due - b.due_on).days), d.due, d.series.name, i)
+            for i, d in enumerate(dues)
+            if d.series.direction == "out"
+            and d.status in (schedule.EXPECTED, schedule.LATE)
+            and d.due is not None
+            and vendors.get(d.series.id) == b.source
+            and abs((d.due - b.due_on).days) <= schedule.MATCH_DAYS
+        ]
+        if near:
+            i = min(near)[3]
+            gone.add(i)
+            replaced[b.invoice_id] = dues[i].series.id
+    return [d for i, d in enumerate(dues) if i not in gone], replaced
 
 
 def project(
@@ -297,11 +360,16 @@ def project(
     piggy_out: Decimal = ZERO,
     covered: frozenset[int] = frozenset(),
     held: frozenset[int] = frozenset(),
+    bills: Sequence[Bill] = (),
+    covered_bills: frozenset[int] = frozenset(),
+    held_bills: frozenset[int] = frozenset(),
 ) -> Projection:
     """Saldo dzień po dniu od dziś do dnia wypłaty (czysta logika). Wypłata to termin serii
     `payday_id`, a gdy jej nie ma — seria wpływowa o największej kwocie. `piggy_out` schodzi
     dziś (przelew do skarbonek), a wydatki serii z `covered` płaci skarbonka (w prognozie 0);
-    serie z `held` bank już odjął od dostępnego salda (też 0)."""
+    serie z `held` bank już odjął od dostępnego salda (też 0). Faktury (`bills`) schodzą
+    w terminie, zaległe i bez terminu dziś; `covered_bills` i `held_bills` jak wyżej, po id faktury.
+    Szacunki zastąpione fakturami wołający usuwa z `dues` (`replace_estimates`)."""
     live = [
         (max(d.due, today), d)
         for d in dues
@@ -337,6 +405,12 @@ def project(
     )
     result.outflows = [d for _, d in out if d.series.id not in covered | held]
     result.inflows = [d for _, d in inflows]
+    due_bills = sorted(
+        ((max(b.due_on or today, today), b) for b in bills),
+        key=lambda p: (p[0], p[1].due_on or today, p[1].invoice_id),
+    )
+    due_bills = [p for p in due_bills if p[0] <= end]
+    result.bills = [b for _, b in due_bills if b.invoice_id not in covered_bills | held_bills]
     result.piggy_out = piggy_out
     result.events = sorted(
         [
@@ -348,6 +422,14 @@ def project(
             for day, d in out
         ]
         + [Event(day, d, d.series.expected_amount) for day, d in inflows]
+        + [
+            Event(day, None, ZERO, True, bill=b)
+            if b.invoice_id in covered_bills
+            else Event(day, None, ZERO, held=True, bill=b)
+            if b.invoice_id in held_bills
+            else Event(day, None, -b.amount, bill=b)
+            for day, b in due_bills
+        ]
         + ([Event(today, None, -piggy_out)] if piggy_out > 0 else []),
         key=lambda e: (e.day, e.amount > 0, e.label),
     )
@@ -439,6 +521,12 @@ def build(
         if s.piggy.series_id is not None and s.target and s.balance >= s.target
     )
     as_of = datetime.fromisoformat(balances.fetched_at).astimezone(now.tzinfo).date()
+    bills = invoice_link.unpaid(snap.conn)
+    replaced: dict[int, int] = {}
+    if bills:
+        dues, replaced = replace_estimates(dues, bills, invoice_link.vendor_series(snap))
+    covered_bills = frozenset(i for i, sid in replaced.items() if sid in covered)
+    uncovered = [d for d in dues if d.series.id not in covered]
     p = project(
         free_now=free_now,
         today=today,
@@ -446,7 +534,15 @@ def build(
         payday_id=payday_id,
         piggy_out=piggy.total_to_transfer(piggies),
         covered=covered,
-        held=held([d for d in dues if d.series.id not in covered], balances.pending, as_of),
+        held=held(uncovered, balances.pending, as_of),
+        bills=bills,
+        covered_bills=covered_bills,
+        held_bills=held_bills(
+            [b for b in bills if b.invoice_id not in covered_bills],
+            uncovered,
+            balances.pending,
+            as_of,
+        ),
     )
     if p.payday_series_id != payday_id:
         start = last_payday(snap, p.payday_series_id, today)

@@ -15,6 +15,10 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
+from budget.normalize import fold
+from budget.recurring import series as S
+from budget.snapshot import Snapshot
+
 AFTER_DUE = timedelta(days=3)
 MIN_NUMBER = 6  # krótszego numeru nie szukamy w tytułach
 
@@ -64,6 +68,20 @@ class Choice:
     issued_on: date | None
     due_on: date | None
     amount: Decimal
+
+    @property
+    def label(self) -> str:
+        return label(self.source)
+
+
+@dataclass(frozen=True)
+class Bill:
+    """Faktura do zapłaty (prognoza, M37 E5)."""
+
+    invoice_id: int
+    source: str
+    due_on: date | None
+    amount: Decimal  # do zapłaty
 
     @property
     def label(self) -> str:
@@ -126,6 +144,49 @@ def _free(conn: sqlite3.Connection) -> list[Choice]:
         for i, source, number, issued, due, amount in rows
         if source in VENDORS and Decimal(amount) > 0
     ]
+
+
+def unpaid(conn: sqlite3.Connection) -> list[Bill]:
+    """Faktury bez płatności, nieopłacone albo częściowo, z dodatnim „do zapłaty” (każde źródło);
+    od najstarszego terminu. Sam brak powiązania nie wystarcza."""
+    rows = conn.execute(
+        "SELECT id, source, due_on, due_amount FROM invoice "
+        "WHERE status IN ('nieoplacona', 'czesciowo') "
+        "AND id NOT IN (SELECT invoice_id FROM txn_invoice) ORDER BY due_on, id"
+    )
+    return [
+        Bill(int(i), source, date.fromisoformat(due) if due else None, Decimal(amount))
+        for i, source, due, amount in rows
+        if Decimal(amount) > 0
+    ]
+
+
+def vendor_series(snap: Snapshot) -> dict[int, str]:
+    """Aktywne serie wydatkowe dostawców: id serii → źródło. Seria, której transakcja ma fakturę
+    źródła, a bez tego — której nazwa zawiera wzorzec dostawcy."""
+    linked = {
+        int(t): str(source)
+        for t, source in snap.conn.execute(
+            "SELECT l.txn_id, i.source FROM txn_invoice l JOIN invoice i ON i.id = l.invoice_id"
+        )
+        if source in VENDORS
+    }
+    members = snap.members()
+    out: dict[int, str] = {}
+    for s in S.all_series(snap.conn, ("active",)):
+        if s.direction != "out":
+            continue
+        name = fold(s.name)
+        found = next(
+            (linked[t.id] for t in reversed(members.get(s.id, [])) if t.id in linked),
+            None,
+        ) or next(
+            (src for src, v in VENDORS.items() if any(fold(p) in name for p in v.patterns)),
+            None,
+        )
+        if found:
+            out[s.id] = found
+    return out
 
 
 def _number_re(number: str) -> re.Pattern[str] | None:

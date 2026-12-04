@@ -123,6 +123,8 @@ def _payday(c: Ctx) -> SourceResult:
             "Zadłużenie karty odjęte od wolnych środków", "tak" if fc.card_debt_included else "nie"
         )
     )
+    if fc.bills:
+        facts.append(Fact("Faktury do zapłaty przed wypłatą", pl(fc.bills_total, "PLN")))
     if fc.low_day:
         facts.append(Fact("Najniższe saldo do wypłaty", pl(fc.low, "PLN")))
         facts.append(Fact("Dzień najniższego salda", _date(fc.low_day)))
