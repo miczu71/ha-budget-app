@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.80.0
+
+**Faktury z poczty (M38).**
+- Nowe źródło „Z poczty”: faktury z `/share/faktury/poczta` ze sprzedawcą, NIP-em, walutą, pozycjami i flagą
+  „do sprawdzenia”.
+- Faktura w złotych łączy się sama z płatnością, gdy opis wskazuje sprzedawcę (numer w tytule albo kwota co do
+  grosza od 7 dni przed wystawieniem do 3 dni po terminie) i para jest jednoznaczna. Resztę wybierasz w karcie
+  transakcji, także samą kwotę przy płatności przez pośrednika. Faktury „do sprawdzenia” i walutowe nie łączą
+  się same.
+- Faktury z poczty nie wchodzą do prognozy ani kart „nieopłacona” w dzwonku.
+- Ekran „Faktury” jako archiwum: wyszukiwarka po sprzedawcy, numerze i pozycji, rozwijane pozycje faktury,
+  filtr „Źródło”, dopisek „waluta nieznana”.
+- Migracja bazy 035 (tylko dodaje).
+
 ## 0.79.0
 
 **Faktury: ostrzeżenie o martwym źródle.**
