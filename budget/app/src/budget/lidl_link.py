@@ -19,7 +19,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
-from budget import money, split
+from budget import ledger, money, split
 from budget.categorize import engine, taxonomy
 from budget.categorize.taxonomy import TaxonomyError
 from budget.storage.db import kv_get, kv_set
@@ -39,16 +39,6 @@ CATEGORIES = {
 }
 # sieć paragonu (pole `chain`) → wzorce w tekście wydatku (`fold`, jak `LIKE` w Transakcjach)
 CHAIN_PATTERNS = {"lidl": ("lidl",), "biedronka": ("biedronka", "jeronimo")}
-
-
-def _expense(chain: str) -> str:
-    """Wydatek w sieci: tekst jak w wyszukiwaniu Transakcji (`fold` bez ogonków, z kontrahentem)."""
-    text = (
-        "fold(description || ' ' || coalesce(counterparty_name, '') || ' ' "
-        "|| coalesce(merchant, ''))"
-    )
-    any_pattern = " OR ".join(f"{text} LIKE '%{p}%'" for p in CHAIN_PATTERNS[chain])
-    return f"status = 'BOOK' AND transfer_group IS NULL AND amount LIKE '-%' AND ({any_pattern})"
 
 
 @dataclass(frozen=True)
@@ -197,7 +187,7 @@ def match(conn: sqlite3.Connection, receipts: list[Receipt]) -> MatchResult:
             by_amount: dict[Decimal, list[tuple[int, str]]] = {}
             for t, amount, day in conn.execute(
                 f"SELECT id, amount, coalesce(tx_date, booking_date) "
-                f"FROM txn WHERE {_expense(chain)} "
+                f"FROM txn WHERE {ledger.expense_where(CHAIN_PATTERNS[chain])} "
                 "AND coalesce(tx_date, booking_date) BETWEEN ? AND ? "
                 "AND id NOT IN (SELECT txn_id FROM txn_lidl) ORDER BY 3, id",
                 (lo.isoformat(), hi.isoformat()),
@@ -227,7 +217,7 @@ def _txn_chain(conn: sqlite3.Connection, txn_id: int) -> tuple[str, sqlite3.Row]
     for chain in CHAIN_PATTERNS:
         row = conn.execute(
             f"SELECT amount, coalesce(tx_date, booking_date) "
-            f"FROM txn WHERE id = ? AND {_expense(chain)} "
+            f"FROM txn WHERE id = ? AND {ledger.expense_where(CHAIN_PATTERNS[chain])} "
             "AND id NOT IN (SELECT txn_id FROM txn_lidl)",
             (txn_id,),
         ).fetchone()

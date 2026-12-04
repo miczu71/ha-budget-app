@@ -66,6 +66,13 @@ class Event:
     bill: Bill | None = None  # nieopłacona faktura (M37 E5)
 
     @property
+    def planned(self) -> Decimal:
+        """Kwota wydatku także wtedy, gdy w prognozie liczy się jako 0 (pokryty, zdjęty z salda)."""
+        if self.bill:
+            return self.bill.amount
+        return self.due.series.expected_amount if self.due else -self.amount
+
+    @property
     def label(self) -> str:
         if self.bill:
             return f"Faktura {self.bill.label}"
@@ -423,11 +430,14 @@ def project(
         ]
         + [Event(day, d, d.series.expected_amount) for day, d in inflows]
         + [
-            Event(day, None, ZERO, True, bill=b)
-            if b.invoice_id in covered_bills
-            else Event(day, None, ZERO, held=True, bill=b)
-            if b.invoice_id in held_bills
-            else Event(day, None, -b.amount, bill=b)
+            Event(
+                day,
+                None,
+                ZERO if b.invoice_id in covered_bills | held_bills else -b.amount,
+                b.invoice_id in covered_bills,
+                b.invoice_id in held_bills,
+                b,
+            )
             for day, b in due_bills
         ]
         + ([Event(today, None, -piggy_out)] if piggy_out > 0 else []),

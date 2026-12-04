@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
+from budget import ledger
 from budget.normalize import fold
 from budget.recurring import series as S
 from budget.snapshot import Snapshot
@@ -96,21 +97,12 @@ class _Payment:
     texts: tuple[str, str]  # opis, kontrahent
 
 
-def _expense(source: str) -> str:
-    """Wydatek u dostawcy: tekst jak w wyszukiwaniu Transakcji (`fold`, z kontrahentem)."""
-    text = (
-        "fold(description || ' ' || coalesce(counterparty_name, '') || ' ' "
-        "|| coalesce(merchant, ''))"
-    )
-    any_pattern = " OR ".join(f"{text} LIKE '%{p}%'" for p in VENDORS[source].patterns)
-    return f"status = 'BOOK' AND transfer_group IS NULL AND amount LIKE '-%' AND ({any_pattern})"
-
-
 def _payments(conn: sqlite3.Connection, source: str, txn_id: int | None = None) -> list[_Payment]:
     """Niepołączone płatności dostawcy (wszystkie albo tylko `txn_id`)."""
     sql = (
         "SELECT id, coalesce(tx_date, booking_date), amount, description, counterparty_name "
-        f"FROM txn WHERE {_expense(source)} AND id NOT IN (SELECT txn_id FROM txn_invoice)"
+        f"FROM txn WHERE {ledger.expense_where(VENDORS[source].patterns)} "
+        "AND id NOT IN (SELECT txn_id FROM txn_invoice)"
     )
     args: tuple[int, ...] = ()
     if txn_id is not None:
