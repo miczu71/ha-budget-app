@@ -36,8 +36,9 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E1-release | zrobione 2026-12-04: pv_roi **0.63.0** (release v0.63.0, ha-config `a64d451`), zainstalowane i sprawdzone na żywo |
 | E2 MPWiK | zrobione 2026-12-04: klucz w Advanced SSH, PDF-y i faktury.json wysłane na host |
 | E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
-| E4 | w toku; reguła (user 2026-12-04): numer faktury w tytule łączy przy dowolnej kwocie (różnica widoczna), bez numeru kwota co do grosza albo + 1,24 zł, jeden kandydat — `PLAN_M37_E4.md` |
-| E5–E7 | do zrobienia |
+| E4 | zrobione 2026-12-04: `36de7fb` + poprawka układu na telefonie, 1565 passed, ruff i mypy czyste, verifier APPROVE |
+| E5 | następny |
+| E6–E7 | do zrobienia |
 
 ## Wyniki E0
 
@@ -143,3 +144,15 @@ robię sam (stack i sondy).
   nagłówku pochodzi z celu dowiązania.
 - Dla E6: pierwszy import doda wiele faktur z tym samym `first_seen` — „Nowa faktura” nie może ich
   wszystkich zgłosić.
+
+## Uwagi po E4
+
+- Reguła (user): numer w tytule łączy przy dowolnej kwocie; faktura z kandydatami po numerze nie wchodzi
+  do przebiegu kwotowego. Sprawdzone na kopii księgi; ponowny przebieg nic nie zmienia.
+- Część faktur nie ma płatności (np. sprzed początku księgi). E5: do prognozy tylko
+  nieopłacone (`do_zaplaty > 0`), nigdy sam brak powiązania.
+- Panel dev (desktop i 390 px): `/faktury` i Transakcje bez błędów konsoli i przewijania w bok.
+- Do sprawdzenia przy wydaniu: otwieranie PDF (`target="_blank"`) przez Ingress, zwłaszcza w aplikacji
+  HA Companion na telefonie (może otworzyć przeglądarkę bez sesji Ingress).
+- Nieblokujące: dopasowanie rusza przy sync i starcie (nie po imporcie CSV); `DESIGN.md` (nawigacja) bez
+  „Faktur” — dopisać przy wydaniu razem z CHANGELOG.
