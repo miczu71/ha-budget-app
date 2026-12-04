@@ -23,6 +23,7 @@ from budget import (
     invest,
     invest_sources,
     invoice_link,
+    invoices,
     ledger,
     loan,
     loan_sim,
@@ -654,6 +655,22 @@ def invoice_cards(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> 
     return out
 
 
+INVOICE_STALE_DAYS = 3  # źródła eksportują co noc; tyle ciszy to awaria (M37 E7)
+
+
+def invoice_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Źródło faktur przestało odświeżać plik: nowe faktury nie dotrą do prognozy ani dzwonka."""
+    out = []
+    for source, stamp in sorted(invoices.exported(conn).items()):
+        day = date.fromisoformat(stamp)
+        if (ctx.today - day).days < INVOICE_STALE_DAYS:
+            continue
+        title = f"Faktury {invoice_link.label(source)}: brak nowych danych od {day:%d.%m.%Y}"
+        detail = "Eksport źródła nie działa; nowe faktury mogą nie być widoczne."
+        out.append(Item(f"invoice_stale:{source}", title, 1, "/faktury", "warn", detail))
+    return out
+
+
 Provider = Callable[[sqlite3.Connection, Context, BalanceMemo], list[Item]]
 PROVIDERS: tuple[Provider, ...] = (
     operational,
@@ -664,6 +681,7 @@ PROVIDERS: tuple[Provider, ...] = (
     card_due,
     card_limit_check,
     invoice_cards,
+    invoice_stale,
     forecast_low,
     piggy_transfer,
     savings_promo,

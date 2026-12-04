@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.79.0
+
+**Faktury: ostrzeżenie o martwym źródle.**
+- Gdy plik faktur dostawcy od 3 dni nie został odświeżony (albo zniknął lub się zepsuł), w dzwonku pojawia się
+  karta „Faktury …: brak nowych danych od …”.
+
 ## 0.78.0
 
 **Faktury za media (M37).**

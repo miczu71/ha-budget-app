@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
-from budget import inbox
+import pytest
+
+from budget import inbox, invoices
 from budget.money import pl
 from budget.snapshot import Snapshot
 
@@ -103,3 +107,57 @@ def test_invoice_missing_from_source_has_no_card(conn: sqlite3.Connection) -> No
     conn.execute("UPDATE invoice SET missing_since = '2026-09-30T10:00:00+00:00'")
 
     assert cards(conn) == []
+
+
+def feed(c: sqlite3.Connection, root: Path, stamp: str | None, source: str = "mpwik") -> None:
+    directory = root / source
+    directory.mkdir(exist_ok=True)
+    doc: dict[str, object] = {"faktury": []}
+    if stamp is not None:
+        doc["wygenerowano"] = stamp
+    (directory / "faktury.json").write_text(json.dumps(doc), encoding="utf-8")
+    invoices.store(c, invoices.load(root))
+
+
+def stale(c: sqlite3.Connection) -> list[inbox.Item]:
+    return inbox.invoice_stale(c, inbox.Context(NOW, Snapshot(c)), inbox.BalanceMemo())
+
+
+def test_stale_feed(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    feed(conn, tmp_path, "2026-09-28T07:00:53")
+    feed(conn, tmp_path, "2026-09-29T08:15:06+01:00", "tauron")
+
+    (card,) = stale(conn)
+
+    assert card.title == "Faktury MPWiK: brak nowych danych od 28.09.2026"
+    assert (card.kind, card.severity, card.link) == ("invoice_stale:mpwik", "warn", "/faktury")
+
+
+@pytest.mark.parametrize("broken", [None, "wczoraj"])
+def test_stale_survives_unreadable_feed(
+    conn: sqlite3.Connection, tmp_path: Path, broken: str | None
+) -> None:
+    feed(conn, tmp_path, "2026-09-20T07:00:00")
+    feed(conn, tmp_path, broken)
+    (tmp_path / "mpwik" / "faktury.json").unlink()
+    invoices.store(conn, invoices.load(tmp_path))
+
+    (card,) = stale(conn)
+
+    assert card.title.endswith("20.09.2026")
+
+
+def test_fresh_export_clears_stale(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    feed(conn, tmp_path, "2026-09-20T07:00:00")
+    feed(conn, tmp_path, "2026-10-01T07:00:00")
+
+    assert stale(conn) == []
+
+
+@pytest.mark.parametrize("stamp, expected", [("2026-09-29", 0), ("2026-09-28", 1)])
+def test_stale_threshold(
+    conn: sqlite3.Connection, tmp_path: Path, stamp: str, expected: int
+) -> None:
+    feed(conn, tmp_path, f"{stamp}T07:00:00")
+
+    assert len(stale(conn)) == expected

@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 FILE_NAME = "faktury.json"
 STATUSES = ("oplacona", "nieoplacona", "czesciowo", "w_toku")
+FEEDS_KEY = "invoice_feeds"  # kv: źródło → data ostatniego odczytanego eksportu
 _SOURCE_RE = re.compile(r"[a-z0-9_-]+")
 _PDF_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.pdf")
 
@@ -45,11 +46,18 @@ class Invoice:
 
 
 class Loaded(list[Invoice]):
-    """Wynik `load`; `complete`: źródła, których plik wczytał się w całości."""
+    """Wynik `load`; `complete`: źródła, których plik wczytał się w całości; `exported`: daty
+    z pola `wygenerowano`."""
 
-    def __init__(self, invoices: Iterable[Invoice] = (), complete: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        invoices: Iterable[Invoice] = (),
+        complete: Iterable[str] = (),
+        exported: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(invoices)
         self.complete = frozenset(complete)
+        self.exported = exported or {}
 
 
 @dataclass(frozen=True)
@@ -102,25 +110,27 @@ def _invoice(source: str, item: Any) -> Invoice | None:
     )
 
 
-def _load_source(directory: Path) -> tuple[list[Invoice], bool]:
-    """Faktury źródła i czy plik wczytał się w całości (bez błędu i pominiętych pozycji)."""
+def _load_source(directory: Path) -> tuple[list[Invoice], bool, str | None]:
+    """Faktury źródła, czy plik wczytał się w całości (bez błędu i pominiętych pozycji) i data
+    eksportu."""
     path = directory / FILE_NAME
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return [], False
+        return [], False, None
     except (OSError, ValueError, RecursionError) as exc:
         log.warning("Faktury: nieczytelny %s (%s)", path, type(exc).__name__)
-        return [], False
+        return [], False, None
     items = data.get("faktury") if isinstance(data, dict) else None
     if not isinstance(items, list):
         log.warning("Faktury: zły kształt %s (brak listy `faktury`)", path)
-        return [], False
+        return [], False, None
     parsed = [_invoice(directory.name, item) for item in items]
     out = [i for i in parsed if i is not None]
     if skipped := len(parsed) - len(out):
         log.warning("Faktury (%s): pominięte wadliwe pozycje: %d", directory.name, skipped)
-    return out, not skipped
+    stamp = data.get("wygenerowano")
+    return out, not skipped, _date(stamp[:10]) if isinstance(stamp, str) else None
 
 
 def load(root: Path) -> Loaded:
@@ -133,8 +143,9 @@ def load(root: Path) -> Loaded:
         if _SOURCE_RE.fullmatch(directory.name) and directory.is_dir()
     }
     return Loaded(
-        (invoice for items, _ in found.values() for invoice in items),
-        (source for source, (_, complete) in found.items() if complete),
+        (invoice for items, _, _ in found.values() for invoice in items),
+        (source for source, (_, complete, _) in found.items() if complete),
+        {source: stamp for source, (_, _, stamp) in found.items() if stamp},
     )
 
 
@@ -176,7 +187,14 @@ def store(conn: sqlite3.Connection, invoices: list[Invoice]) -> StoreResult:
         updated += 1
     if isinstance(invoices, Loaded):
         _mark_missing(conn, invoices)
+        if invoices.exported:
+            db.kv_set(conn, FEEDS_KEY, {**exported(conn), **invoices.exported})
     return StoreResult(added, updated)
+
+
+def exported(conn: sqlite3.Connection) -> dict[str, str]:
+    """Ostatnia znana data eksportu każdego źródła; zostaje, gdy plik zniknie albo się zepsuje."""
+    return dict(db.kv_get(conn, FEEDS_KEY) or {})
 
 
 def _mark_missing(conn: sqlite3.Connection, found: Loaded) -> None:

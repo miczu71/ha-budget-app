@@ -301,6 +301,7 @@ Core — panel nadal tylko przez Ingress.
 Ekran „Faktury” czyta pliki `/share/faktury/<źródło>/faktury.json` i leżące obok PDF-y (tylko odczyt), przy starcie
 i po każdej synchronizacji. Faktura łączy się z płatnością po numerze w tytule albo po kwocie i dacie; błędne
 powiązanie można odpiąć przy transakcji. Nieopłacone faktury wchodzą do prognozy „Do wypłaty” i do dzwonka.
+Gdy źródło od 3 dni nie odświeżyło pliku (pole `wygenerowano`), w dzwonku pojawia się ostrzeżenie.
 
 ## Prognoza do wypłaty
 
