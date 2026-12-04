@@ -33,9 +33,10 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 |---|---|
 | E0 sondy | (a) i (c) zrobione 2026-12-04; (b) czeka na wpis klucza w Advanced SSH (user) |
 | E1 eksport pv_roi | zrobione: pv_roi `f40ba35` (lokalnie), 1686 passed, verifier APPROVE |
-| E1-release | następny |
+| E1-release | zrobione 2026-12-04: pv_roi **0.63.0** (release v0.63.0, ha-config `a64d451`), zainstalowane i sprawdzone na żywo |
 | E2 MPWiK | kod w stacku i obraz zbudowany 2026-12-04, 47/47 PDF w cache; wysyłka czeka na klucz (E0b) |
-| E3–E7 | do zrobienia |
+| E3 | następny |
+| E4–E7 | do zrobienia |
 
 ## Wyniki E0
 
@@ -117,3 +118,19 @@ robię sam (stack i sondy).
   w `invoice_feed.py` wołanym z `fetch_billing.py` (zamiast kroku w `run.sh`). Cache i stan wysyłki:
   `data/mpwik/faktury` (`pushed.json`; usunięcie = ponowna wysyłka). Rollback: kopie
   `*.bak-20261204-0757` w stacku i obraz `mpwik-mpwik:pre-faktury`.
+
+## Uwagi po wydaniu pv_roi 0.63.0
+
+- Weryfikacja: 1694 testy (23 pominięte). Na żywo po „Pobierz brakujące z eBOK”: 82 faktury, 82 PDF
+  (80 skopiowanych, 2 pobrane, 0 błędów, 0 oczekujących), `ebok_documents.json` nie trafia do `/share`,
+  konsola UI bez błędów.
+- **Do rozstrzygnięcia przed E4 (zapytać usera):** płatności Tauronu przez bramkę płatności (BLIK) są większe od
+  `kwota` o stałą prowizję 1,24 zł, a numer dokumentu bywa w tytule przelewu (z `-` zamiast `/`). Płatności
+  kartą „Tauron” też zwykle różnią się o 1,24 zł. Reguła „kwota co do grosza” trafia tylko część (kopia księgi
+  z 2026-10-02: 6 z 21). Rekomendacja: najpierw numer faktury z tytułu (kwota = `kwota` + opłata ≤ 2 zł),
+  bez numeru kwota co do grosza albo znana prowizja przy dokładnie jednym kandydacie. Część braków ma większą
+  różnicę i wymaga sprawdzenia w E4.
+- Kopia księgi w `~/budget_dev/prod` kończy się 2026-10-02: przed E4 odświeżyć.
+- Zgłoszone, nienaprawione (błędy sprzed M37 w pv_roi): pętla pobierania w `ebok_sync` łapie
+  `EbokLoginBlocked` przez `except Exception`; `_invoice_train` gubi PDF stuba; uszkodzony
+  `ebok_payment_state.json` czyta się po cichu jako `{}`.
