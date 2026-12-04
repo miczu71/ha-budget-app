@@ -762,10 +762,10 @@ def test_mail_links_by_amount(
 
 @pytest.mark.parametrize("amount", ["-100.01", "-99.99", "-101.24"])
 def test_mail_amount_must_be_exact(conn: sqlite3.Connection, amount: str) -> None:
-    mail(conn)
+    invoice = mail(conn)
     t = buy(conn, amount)
     assert match(conn) == invoice_link.MatchResult(0, 0, 1)
-    assert offered(conn, t) == []
+    assert offered(conn, t) == [invoice]  # ręcznie po sprzedawcy
 
 
 @pytest.mark.parametrize(
@@ -785,11 +785,11 @@ def test_mail_amount_must_be_exact(conn: sqlite3.Connection, amount: str) -> Non
 def test_mail_date_window(
     conn: sqlite3.Connection, day: str, issued: str | None, due: str | None, linked: int
 ) -> None:
-    mail(conn, issued=issued, due=due)
+    invoice = mail(conn, issued=issued, due=due)
     t = buy(conn, day=day)
     assert match(conn).linked == linked
     if not linked:
-        assert offered(conn, t) == []
+        assert offered(conn, t) == ([invoice] if issued else [])
 
 
 def test_mail_without_issue_date_links_by_number(conn: sqlite3.Connection) -> None:
@@ -902,9 +902,8 @@ def test_mail_needs_review_only_by_hand(conn: sqlite3.Connection) -> None:
     assert pairs(conn) == {t: invoice}
 
 
-@pytest.mark.parametrize("currency", ["EUR", ""])
-def test_mail_other_currency_never(conn: sqlite3.Connection, currency: str) -> None:
-    invoice = mail(conn, currency=currency)
+def test_mail_unknown_currency_never(conn: sqlite3.Connection) -> None:
+    invoice = mail(conn, currency="")
     t = buy(conn)
     named = buy(conn, "-100.00", f"TESTEX {NUMBER}", day="2026-09-11")
     assert match(conn) == invoice_link.MatchResult(0, 0, 0)
@@ -1070,7 +1069,7 @@ def test_mail_suffixed_number_blocks_amount_pass(conn: sqlite3.Connection) -> No
 
 def test_media_number_keeps_suffix(conn: sqlite3.Connection) -> None:
     inv(conn, "AB/123/26 (Testex)")
-    t = pay(conn, "-1.00", "TAURON AB/123/26")
+    t = pay(conn, "-1.00", "TAURON AB/123/26", day="2026-12-30")
     assert match(conn).linked == 0
     assert offered(conn, t) == []
 
@@ -1155,3 +1154,100 @@ def test_no_difference_after_currency_change(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE invoice SET currency = 'EUR', amount = '20.00' WHERE id = ?", (invoice,))
 
     assert invoice_link.links(conn)[txn].diff == 0
+
+
+# --- wybór ręczny: inna kwota, waluta, spóźnienie -------------------------------------------
+
+
+@pytest.mark.parametrize("currency", ["EUR", "USD"])
+def test_foreign_invoice_is_chosen_only_by_hand(conn: sqlite3.Connection, currency: str) -> None:
+    invoice = mail(conn, currency=currency)
+    t = buy(conn, "-100.00")  # ta sama liczba w złotych to nie ta sama kwota
+    other = buy(conn, "-100.00", "SKLEP X")
+    named = buy(conn, "-100.00", f"TESTEX {NUMBER}", day="2026-09-11")
+    assert match(conn).linked == 0
+    assert offered(conn, t) == offered(conn, named) == [invoice]
+    assert offered(conn, other) == []
+    with ledger.transaction(conn):
+        assert invoice_link.choose(conn, t, invoice)
+    assert pairs(conn) == {t: invoice}
+
+
+@pytest.mark.parametrize(
+    ("day", "amount", "shown"),
+    [
+        ("2026-09-25", "-100.00", True),  # po terminie
+        ("2026-09-10", "-71.00", True),  # inna kwota
+        ("2026-10-16", "-71.00", True),
+        ("2026-10-17", "-71.00", False),
+        ("2026-07-18", "-71.00", True),
+        ("2026-07-17", "-71.00", False),
+    ],
+)
+def test_vendor_payment_near_issue_is_offered(
+    conn: sqlite3.Connection, day: str, amount: str, shown: bool
+) -> None:
+    invoice = inv(conn)
+    t = pay(conn, amount, day=day)
+    assert match(conn).linked == 0
+    assert offered(conn, t) == ([invoice] if shown else [])
+
+
+def test_near_choices_follow_exact_ones_by_distance_with_limit(conn: sqlite3.Connection) -> None:
+    ids = [
+        inv(conn, f"FV/TEST/20{n:02}/26", "5.00", issued=f"2026-08-{n:02}") for n in range(1, 11)
+    ]
+    exact = inv(conn, "FV/TEST/3001/26", issued="2026-09-01")
+    t = pay(conn)
+    assert offered(conn, t) == [exact, *reversed(ids)][: 1 + invoice_link.MAX_BY_NAME]
+
+
+def test_rejected_pair_is_not_offered_near(conn: sqlite3.Connection) -> None:
+    invoice = inv(conn)
+    t = pay(conn, "-71.00")
+    with ledger.transaction(conn):
+        assert invoice_link.choose(conn, t, invoice)
+        invoice_link.unlink(conn, t)
+    assert offered(conn, t) == []
+
+
+def test_short_seller_alias(conn: sqlite3.Connection) -> None:
+    assert invoice_link.seller_patterns("P4 AB") == ("PLAY",)
+    invoice = mail(conn, seller="P4 AB")
+    t = buy(conn, "-101.99", "PLAY FAKTURA")
+    assert offered(conn, t) == [invoice]
+
+
+async def test_card_shows_invoice_currency(client: httpx.AsyncClient, service: Service) -> None:
+    mail(service.conn, currency="EUR")
+    t = buy(service.conn, "-430.00")
+    page = (await client.get(f"/transactions/{t}/category")).text
+    chip = page.split("inv-chip", 1)[1].split("</button>", 1)[0]
+    assert "100,00\xa0€" in chip and "zł" not in chip
+
+
+@pytest.mark.parametrize(
+    ("description", "hit"),
+    [
+        ("PLAY FAKTURA", True),
+        ("GOOGLE PLAY APPS", False),
+        ("GOOGLE*PLAY", False),
+        ("PLAYSTATION NETWORK", False),
+    ],
+)
+def test_play_alias_only_the_operator(
+    conn: sqlite3.Connection, description: str, hit: bool
+) -> None:
+    invoice = mail(conn, seller="P4 AB")
+    t = buy(conn, description=description)
+    assert match(conn).linked == int(hit)
+    assert pairs(conn) == ({t: invoice} if hit else {})
+
+
+def test_near_limit_keeps_the_exact_amount(conn: sqlite3.Connection) -> None:
+    exact = inv(conn, "FV/TEST/4001/26", issued="2026-08-01", due="2026-08-15")
+    for n in range(10):
+        inv(conn, f"FV/TEST/50{n:02}/26", "5.00", issued=f"2026-09-{n + 1:02}")
+    t = pay(conn)
+    assert offered(conn, t)[0] == exact
+    assert len(offered(conn, t)) == invoice_link.MAX_BY_NAME

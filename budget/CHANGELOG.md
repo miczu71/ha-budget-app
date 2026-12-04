@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.81.0
+
+**Ręczne przypisywanie faktur.**
+- W karcie transakcji („Pasująca faktura”) można teraz wybrać także fakturę w EUR/USD oraz fakturę dostawcy
+  z inną kwotą albo opłaconą po terminie: wystawioną do 45 dni od płatności, najpierw zgodne kwotą, najwyżej 8.
+- Faktury P4 są rozpoznawane przy płatnościach „PLAY” (nie „Google Play”).
+- Automatyczne łączenie w innej walucie nadal nie działa.
+
 ## 0.80.1
 
 **Poprawka budowania obrazu.**

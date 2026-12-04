@@ -1,8 +1,9 @@
 """Dopasowanie faktur z magazynu (`invoices`) do płatności: media (M37 E4) i poczta (M38 E3).
 
 Płatność to zaksięgowany wydatek, którego opis wskazuje dostawcę (media: stałe wzorce z `VENDORS`;
-poczta: wzorce z nazwy sprzedawcy na fakturze, tylko PLN; ręcznie także „do sprawdzenia” i sama
-kwota w oknie bez nazwy sprzedawcy).
+poczta: wzorce z nazwy sprzedawcy na fakturze; automat tylko PLN). Ręcznie także „do sprawdzenia”,
+inna waluta, sam dostawca przy dowolnej kwocie (`NEAR` dni od wystawienia) i sama kwota w oknie bez
+nazwy sprzedawcy.
 Najpierw numer faktury w tytule (łączy przy dowolnej kwocie i dacie; różnicę widać w panelu), potem
 kwota: co do grosza albo ze znaną opłatą dostawcy, w dniach wokół wystawienia i terminu (okna w
 `_amount_fits`). Zawsze tylko para jednoznaczna po obu stronach; resztę wybiera użytkownik w karcie
@@ -26,6 +27,8 @@ from budget.snapshot import Snapshot
 
 AFTER_DUE = timedelta(days=3)
 BEFORE_ISSUE = timedelta(days=7)  # poczta: zakup bywa opłacony przed wystawieniem faktury
+NEAR = timedelta(days=45)  # ręcznie: płatność dostawcy przy dowolnej kwocie
+MAX_BY_NAME = 8
 MIN_NUMBER = 6  # krótszego numeru nie szukamy w tytułach
 MAIL = "poczta"  # źródło z wieloma sprzedawcami, poza `VENDORS`
 MIN_PATTERN = 4
@@ -44,7 +47,10 @@ ALIASES = {  # wzorzec z nazwy prawnej → marka w opisach płatności
     "TERG": ("MEDIA EXPERT", "MEDIAEXPERT"),
     "EURONET": ("RTV EURO", "EURO RTV"),
     "MARTINS": ("BIEDRONKA",),
+    "P4": ("PLAY",),  # krótsze od `MIN_PATTERN`: działa tylko przez alias
 }
+# marki będące zwykłym słowem: własne wyrażenie zamiast samego początku słowa
+STRICT = {"PLAY": r"(?<![A-Z0-9])(?<!GOOGLE[ *])PLAY(?![A-Z0-9])"}
 
 
 @dataclass(frozen=True)
@@ -97,6 +103,7 @@ class Choice:
     amount: Decimal
     seller: str | None = None
     needs_review: bool = False
+    currency: str = "PLN"
 
     @property
     def label(self) -> str:
@@ -155,7 +162,8 @@ def seller_patterns(seller: str | None) -> tuple[str, ...]:
     """Wzorce sprzedawcy (po `fold`) z nazwy na fakturze: słowa od 4 znaków bez ogólnych; słowo
     z łącznikiem w formie z łącznikiem i sklejonej; do tego aliasy marek."""
     found: list[str] = []
-    for token in re.findall(r"[A-Z0-9]+(?:-[A-Z0-9]+)*", fold(seller)):
+    tokens = re.findall(r"[A-Z0-9]+(?:-[A-Z0-9]+)*", fold(seller))
+    for token in tokens:
         glued = token.replace("-", "")
         if (
             len(glued) >= MIN_PATTERN
@@ -163,7 +171,7 @@ def seller_patterns(seller: str | None) -> tuple[str, ...]:
             and not glued.startswith(GENERIC_STEMS)
         ):
             found += [token, glued]
-    found += [alias for p in found for alias in ALIASES.get(p, ())]
+    found += [alias for p in (*found, *tokens) for alias in ALIASES.get(p, ())]
     return tuple(dict.fromkeys(found))
 
 
@@ -197,7 +205,7 @@ def _seller_payments(
     def pointed(pattern: str) -> frozenset[int]:
         if not any(pattern in texts[k] for k in wanted):
             return frozenset()
-        start = re.compile(rf"(?<![A-Z0-9]){re.escape(pattern)}")
+        start = re.compile(STRICT.get(pattern) or rf"(?<![A-Z0-9]){re.escape(pattern)}")
         hits = [k for k, text in enumerate(texts) if pattern in text and start.search(text)]
         if len({payees[k] for k in hits} - {""}) > COMMON_PAYEES:  # np. nazwa miejscowości
             return frozenset()
@@ -224,7 +232,8 @@ def _candidates(
 
 def _free(conn: sqlite3.Connection, *, manual: bool = False) -> list[Choice]:
     """Faktury do dopasowania: znane źródło albo poczta w PLN, dodatnia kwota, bez płatności; od
-    najnowszej. Poczta „do sprawdzenia” tylko przy wyborze ręcznym (`manual`)."""
+    najnowszej. Poczta „do sprawdzenia” i w innej (znanej) walucie tylko przy wyborze ręcznym
+    (`manual`)."""
     rows = conn.execute(
         "SELECT id, source, number, issued_on, due_on, amount, seller, currency, needs_review "
         "FROM invoice WHERE id NOT IN (SELECT invoice_id FROM txn_invoice) "
@@ -240,10 +249,18 @@ def _free(conn: sqlite3.Connection, *, manual: bool = False) -> list[Choice]:
             Decimal(amount),
             seller,
             bool(review),
+            currency,
         )
         for i, source, number, issued, due, amount, seller, currency, review in rows
         if Decimal(amount) > 0
-        and (source in VENDORS or (source == MAIL and currency == "PLN" and (manual or not review)))
+        and (
+            source in VENDORS
+            or (
+                source == MAIL
+                and (currency == "PLN" or (manual and currency))
+                and (manual or not review)
+            )
+        )
     ]
 
 
@@ -329,9 +346,15 @@ def _amount_fits(invoice: Choice, payment: _Payment) -> bool:
         first, last = issued - BEFORE_ISSUE, max(issued, last)
     if not first <= payment.day <= last + AFTER_DUE:
         return False
+    return _same_amount(invoice, payment)
+
+
+def _same_amount(invoice: Choice, payment: _Payment) -> bool:
+    """Kwota w złotych co do grosza albo ze znaną opłatą dostawcy."""
+    vendor = VENDORS.get(invoice.source)
     fee = vendor.fee if vendor else None
-    return payment.paid == invoice.amount or (
-        fee is not None and payment.paid == invoice.amount + fee
+    return invoice.currency in ("PLN", "") and (
+        payment.paid == invoice.amount or (fee is not None and payment.paid == invoice.amount + fee)
     )
 
 
@@ -419,8 +442,10 @@ def links(conn: sqlite3.Connection, txn_ids: list[int] | None = None) -> dict[in
 
 def choices(conn: sqlite3.Connection, txn_id: int) -> list[Choice]:
     """Wolne faktury do tego (niepołączonego) wydatku, bez odrzuconych. Najpierw te, których
-    dostawcę albo sprzedawcę płatność wskazuje (numer albo kwota w oknie); potem faktury z poczty
-    pasujące samą kwotą w oknie (np. płatność przez pośrednika)."""
+    dostawcę albo sprzedawcę płatność wskazuje numerem albo kwotą w oknie. Potem pozostałe tego
+    dostawcy wystawione do `NEAR` od płatności (inna kwota albo waluta, spóźnienie): zgodne
+    kwotą, potem od najbliższej, najwyżej `MAX_BY_NAME`. Na końcu faktury z poczty pasujące samą
+    kwotą w oknie (np. płatność przez pośrednika)."""
     found = _unlinked(conn, ledger.EXPENSE_WHERE, txn_id)
     if not found:
         return []
@@ -429,16 +454,22 @@ def choices(conn: sqlite3.Connection, txn_id: int) -> list[Choice]:
     payments = _candidates(conn, free, txn_id)
     rejected = _rejected(conn)
     named: list[Choice] = []
+    near: list[tuple[bool, timedelta, Choice]] = []
     by_amount: list[Choice] = []
     for i in free:
         if (txn_id, i.id) in rejected:
             continue
         pattern = _number_re(i.source, i.number)
-        if any(_names(pattern, p) or _amount_fits(i, p) for p in payments[i.id]):
+        mine = payments[i.id]
+        gap = abs(expense.day - i.issued_on) if expense.day and i.issued_on else None
+        if any(_names(pattern, p) or _amount_fits(i, p) for p in mine):
             named.append(i)
+        elif mine and gap is not None and gap <= NEAR:
+            near.append((not _same_amount(i, expense), gap, i))
         elif i.source == MAIL and _amount_fits(i, expense):
             by_amount.append(i)
-    return named + by_amount
+    near.sort(key=lambda row: row[:2])
+    return named + [i for *_, i in near[:MAX_BY_NAME]] + by_amount
 
 
 def choose(conn: sqlite3.Connection, txn_id: int, invoice_id: int) -> bool:
