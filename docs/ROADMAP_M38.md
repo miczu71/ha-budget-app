@@ -20,7 +20,7 @@ Gmail ──Apps Script (co 1 h, w koncie usera)──▶ Dysk: folder „Budże
                                    │ Web App doGet?token=… (tylko lista i pliki z tego folderu)
 TrueNAS stack `faktury-sklepy` (co 1 h) ──HTTPS──┘
    pdftotext → reguły sklepu → (brak) freellmapi auto:text, schemat JSON → faktury.json + PDF
-   ──SSH (forced command, nowy klucz tylko do /share/faktury/sklepy)──▶ host HA
+   ──SSH (forced command, nowy klucz tylko do /share/faktury/poczta)──▶ host HA
 Budżet: import (bez zmian w mechanice) + dopasowanie wielu sprzedawców + archiwum z wyszukiwaniem
 ```
 Na TrueNAS nie ma żadnego poświadczenia Google, tylko losowy token Web Appu (`~/.secrets/faktury-sklepy.env`).
@@ -42,18 +42,18 @@ wyłączenie wdrożenia Web Appu.
   `budget/suggest/client.py` (schemat bez unii typów, `max_tokens ≥ 1500`, ponowienia 429/502/503).
   Klasyfikacja „to nie faktura” → pomijane i logowane. Dedup po (NIP, numer). Wysyłka wzorcem
   `invoice_feed.py` z mpwik (`/truenas/stacks/mpwik`): odbiornik `sh` z forced command, **nowy klucz**
-  ograniczony do `/share/faktury/sklepy` (dopisuje user w Advanced SSH).
+  ograniczony do `/share/faktury/poczta` (dopisuje user w Advanced SSH).
 - **E2 kontrakt i import w Budżecie.** Opcjonalne pola w kontrakcie: `sprzedawca`, `nip`,
   `pozycje: [{nazwa, kwota}]` (do gwarancji). Migracja `033_invoice_seller.sql`: kolumny `seller`, `seller_nip`,
   tabela `invoice_item` (tylko dodaje). `invoices._invoice` czyta nowe pola; stare źródła bez zmian.
-- **E3 dopasowanie wielu sprzedawców.** W `invoice_link.py` źródło `sklepy` ma `Vendor` bez stałego wzorca.
+- **E3 dopasowanie wielu sprzedawców.** W `invoice_link.py` źródło `poczta` ma `Vendor` bez stałego wzorca.
   Wzorzec bierzemy z `seller` faktury (`fold`, słowa ≥4 znaki, słownik aliasów np. „x-kom” → „xkom”).
-  Kwota co do grosza. Data płatności w [wystawienie − 7 dni, wystawienie + 3 dni] (przedpłata). Para musi
+  Kwota co do grosza. Data płatności w [wystawienie − 7 dni, max(wystawienie, termin) + 3 dni]. Para musi
   być jednoznaczna po obu stronach, resztę wybiera user w karcie transakcji (istniejące `choose/unlink`).
-  Źródło `sklepy` nie wchodzi do `forecast.project` ani do kart „nieopłacona/po terminie”.
+  Źródło `poczta` nie wchodzi do `forecast.project` ani do kart „nieopłacona/po terminie”.
   Karta „nieodświeżane źródło” (E7a) zostaje.
 - **E4 archiwum.** Na ekranie „Faktury” (`routes_invoices.py`): wyszukiwarka po sprzedawcy, numerze
-  i pozycji, filtr źródła „Sklepy”. Pozycje faktury widoczne w szczegółach. Szablon zgodny z `DESIGN.md`,
+  i pozycji, filtr źródła „Z poczty”. Pozycje faktury widoczne w szczegółach. Szablon zgodny z `DESIGN.md`,
   sprawdzony na 390 px.
 - **Wydanie Budżetu** po E4: `simplify` → `code-review` → `release` → weryfikacja przez Ingress.
 
@@ -70,15 +70,15 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 
 ## Rollback
 - Apps Script: wyłączyć wyzwalacz i wdrożenie Web Appu. Etykietę `budzet-pobrane` można usunąć.
-- Stack: `docker compose down`, usunąć klucz z Advanced SSH, skasować `/share/faktury/sklepy` (Budżet pomija źródło).
+- Stack: `docker compose down`, usunąć klucz z Advanced SSH, skasować `/share/faktury/poczta` (Budżet pomija źródło).
 - Budżet: poprzednie wydanie, migracja 033 tylko dodaje.
 
 ## Weryfikacja
 - E0: liczby z próbki i wynik pomiaru zapisane w ROADMAP_M38.
-- E1: `faktury.json` i PDF-y w `/share/faktury/sklepy` (ssh, `ls` tylko do odczytu), log stacku bez treści faktur.
+- E1: `faktury.json` i PDF-y w `/share/faktury/poczta` (ssh, `ls` tylko do odczytu), log stacku bez treści faktur.
 - E2–E4: `pytest --basetemp=/dev/shm`, ruff, mypy. Dev Budżetu (`~/budget_dev`) z odświeżoną kopią księgi:
   ile faktur sklepowych łączy się automatycznie, zero błędnych par na ręcznie sprawdzonej próbce.
-- Po wydaniu przez Ingress (Playwright): „Faktury” z filtrem „Sklepy” i wyszukiwaniem, otwierający się PDF,
+- Po wydaniu przez Ingress (Playwright): „Faktury” z filtrem „Z poczty” i wyszukiwaniem, otwierający się PDF,
   faktura w karcie dopasowanej transakcji.
 
 ## Status
@@ -88,7 +88,7 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 | E0a skrypt Google | zrobione 2026-12-04: wdrożony przez usera, serwer łączy się z aplikacją |
 | E0b próbka | zrobione 2026-12-04 na części historii (backfill trwa, co godzinę) |
 | E0c pomiar odczytu | zrobione 2026-12-04: GO dla LLM (kwoty 20/20, parser 17/20), `docs/POMIAR_M38_odczyt.md` |
-| E1 stack | — |
+| E1 stack | kod, obraz, dane i klucz gotowe 2026-12-04; czeka na usera: `up -d` i klucz w Advanced SSH |
 | E2 import | — |
 | E3 dopasowanie | — |
 | E4 archiwum | — |
@@ -122,3 +122,19 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 - Pomiar: `docs/POMIAR_M38_odczyt.md`. Kod: `/truenas/stacks/faktury-sklepy/{parser.py,e0c.py}`.
 - E1: LLM czyta, parser potwierdza kwotę (zgodne = pewne, inaczej „do sprawdzenia”); walidacja każdego pola
   z LLM; przesiew przed LLM nie może gubić wizualizacji KSeF.
+
+## Uwagi E1 (nadrzędne wobec opisu etapów)
+
+- Decyzja usera 2026-12-04: nie wszystkie faktury z maili są ze sklepów (np. telekom to media). Źródło nazywa
+  się `poczta` („Z poczty”); stack zostaje `faktury-sklepy`. Nadal bez prognozy i kart „nieopłacona”.
+- Pola w `faktury.json` ponad kontrakt M37: `sprzedawca`, `nip`, `waluta`, `pozycje`, `do_sprawdzenia`;
+  `termin_platnosci` z dokumentu (może być `null`), `status` zawsze `oplacona`, `do_zaplaty` 0.
+- Dla E2/E3: waluta inna niż PLN (w próbce częste: 9/20) nie może udawać złotych ani łączyć się po kwocie;
+  `do_sprawdzenia` bez automatycznego dopasowania; powtórzony numer u innego sprzedawcy ma dopisek w nawiasie.
+  Działający Budżet 0.79.0 przyjmuje nowe źródło bez dopasowania i bez kart (pokaże kwoty walutowe jak złote).
+- Bez modułów per sklep: czyta LLM, ogólny parser potwierdza kwotę. Korekty pomijane jak nie-faktury.
+- Banki i ubezpieczyciele: tylko parser, wymagany komplet pól z NIP-em, zawsze `do_sprawdzenia`.
+- Kontrola docelowej ścieżki na wzorcu E0c (`e1check.py`, schemat z pozycjami i terminem): numer, data, kwota,
+  sprzedawca 20/20, NIP 19/20; pewnych 15, wszystkie z dobrą kwotą; suma pozycji = kwota 19/20.
+- Stack: `init_data.sh` (dane w `/mnt/Apps/docker/data/faktury-sklepy`), `receiver.sh` (forced command),
+  testy `test_stack.py`; 40 odczytów LLM na godzinę.
