@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "budget"
-version = "0.80.0"
+version = "0.80.1"
 description = "Budżet Domowy — add-on Home Assistant (PSD2 / Enable Banking)"
 requires-python = ">=3.12"
 dependencies = [
@@ -14,6 +14,7 @@ dependencies = [
     "pydantic>=2.7",
     "python-dotenv>=1.0",
     "fastapi>=0.115",
+    "opentelemetry-api<1.46",  # 1.46.0 psuje każde żądanie FastAPI (get_logger)
     "uvicorn>=0.30",
     "jinja2>=3.1",
     "python-multipart>=0.0.9",

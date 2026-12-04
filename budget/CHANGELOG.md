@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.80.1
+
+**Poprawka budowania obrazu.**
+- Przypięte `opentelemetry-api` 1.45.3: wydanie 1.46.0 tej biblioteki psuło każde żądanie panelu. Wersja 0.80.0
+  nie nadaje się do instalacji; jej zmiany są w 0.80.1.
+
 ## 0.80.0
 
 **Faktury z poczty (M38).**
