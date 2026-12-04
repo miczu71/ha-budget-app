@@ -38,7 +38,7 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
 | E4 | zrobione 2026-12-04: `36de7fb` + poprawka układu na telefonie, 1565 passed, ruff i mypy czyste, verifier APPROVE |
 | E5 | zrobione 2026-12-04: `de8b1b0`, 1599 passed, ruff i mypy czyste, verifier APPROVE |
-| E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE; wydanie w toku |
+| E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE (`9cb70c3`); wydanie w toku (`6-release`) |
 | E7 | do zrobienia |
 
 ## Wyniki E0
@@ -171,3 +171,37 @@ robię sam (stack i sondy).
 
 - Karty z `invoice_link.unpaid` (jedna na fakturę); `first_seen` niepotrzebne: faktury opłacone
   przy pierwszym imporcie nie dają kart.
+
+## Wydanie po E6 — stan i przegląd (2026-12-04)
+
+`simplify` zrobiony (`5cafc15`; po nim 111 testów dotkniętych modułów i ruff czyste, pełny pytest
+i mypy do powtórzenia). Przeglądy na `v0.77.2..HEAD` zrobione (code-review high, silent-failure,
+testy, security): nic blokującego w testach i security; code-review ma uwagi „important”. Nic z tego
+jeszcze nie jest poprawione ani przeze mnie zweryfikowane.
+
+Do poprawy przed wydaniem (zgodne z celem, bez zmiany reguł usera):
+1. `ledger._drop_csv_txn`: przenieść `txn_invoice` i `txn_invoice_reject` na następcę (sprawdzić też
+   `txn_lidl` — starsze, tylko zgłosić).
+2. `routes_invoices` `overdue`: ten sam warunek co `invoice_link.unpaid` plus termin przed dziś.
+3. `forecast` skarbonka: faktury zastępujące pokryty termin zerować tylko do salda/celu skarbonki,
+   nadwyżkę odejmować.
+4. `held_bills`: dolna granica wieku terminu (np. `schedule.MATCH_DAYS`).
+5. Faktura zapłacona przed terminem, niezaksięgowana: przy `held` brać wcześniejszą z dat (termin
+   faktury / zastąpiony termin serii), żeby nie odjąć drugi raz.
+6. `replace_estimates`: przy dwóch seriach dostawcy preferować serię jeszcze niezastąpioną.
+7. Faktura nieobecna w poprawnie wczytanym pliku źródła (usunięta w pv_roi): nie liczyć w `unpaid`
+   (historia zostaje; prawdopodobnie nowa migracja = „ryzyko”).
+8. Test: `Service.sync` i start faktycznie importują faktury.
+
+Pytanie do usera (zmienia regułę „numer łączy przy dowolnej kwocie” w skutkach): faktura `czesciowo`
+połączona z wpłatą częściową znika z prognozy i dzwonka. Rekomendacja: łączyć jak dziś, ale `czesciowo`
+z `due_amount > 0` zostawiać w `unpaid`, gdy płatność jest mniejsza niż kwota faktury.
+
+Nieblokujące, do raportu wydania: stary/zniknięty eksport źródła bez sygnału (`wygenerowano` ignorowane;
+rozważyć kartę w dzwonku przed E7), wadliwe pola opcjonalne po cichu `NULL` i nadpisują bazę, ubogie logi
+(`pdf_path`, pominięte pozycje), błąd importu tylko w logu, brak wyboru faktury przy płatności z podziałem.
+
+Prywatność (repo PUBLICZNE), **przed pushem zapytać usera**: ROADMAP_M37 i PLAN_M37_E4 mają statystyki
+i kwoty różnic z prawdziwej księgi, część w niewypchniętych commitach. Rekomendacja: usunąć je z docs
+i przepisać tylko niewypchnięte commity (`origin/main..HEAD`) przed pierwszym pushem; sprawdzić, co już
+jest na GitHubie. Numerów faktur w diffie nie ma (sprawdzone przez recenzenta).
