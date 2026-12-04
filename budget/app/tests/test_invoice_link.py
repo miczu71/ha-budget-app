@@ -1,0 +1,513 @@
+"""Dopasowanie faktur do płatności, ekran „Faktury” i faktura przy transakcji (M37 E4)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from collections.abc import AsyncIterator
+from decimal import Decimal
+from typing import Any
+
+import httpx
+import pytest
+
+from budget import invoice_link, invoices, ledger
+from budget.service import Service
+from budget.storage.db import now_iso
+
+from .test_categorize_engine import add, conn
+from .test_web import INGRESS, _client, service
+
+__all__ = ["conn", "service"]
+
+NUMBER = "FV/TEST/1001/26"
+
+
+def inv(
+    conn: sqlite3.Connection,
+    number: str = NUMBER,
+    amount: str = "100.00",
+    *,
+    source: str = "tauron",
+    issued: str | None = "2026-09-01",
+    due: str | None = "2026-09-15",
+    status: str = "nieoplacona",
+    gross: str | None = None,
+    pdf: str | None = None,
+) -> int:
+    invoice = invoices.Invoice(
+        source=source,
+        number=number,
+        issued_on=issued,
+        due_on=due,
+        amount=Decimal(amount),
+        due_amount=Decimal(amount),
+        gross=Decimal(gross) if gross else None,
+        status=status,
+        period_from=None,
+        period_to=None,
+        pdf=pdf,
+    )
+    with ledger.transaction(conn):
+        invoices.store(conn, [invoice])
+    row = conn.execute(
+        "SELECT id FROM invoice WHERE source = ? AND number = ?", (source, number)
+    ).fetchone()
+    return int(row[0])
+
+
+def pay(
+    conn: sqlite3.Connection,
+    amount: str = "-100.00",
+    description: str = "TAURON OPLATA",
+    counterparty: str | None = None,
+    *,
+    day: str = "2026-09-10",
+    **extra: object,
+) -> int:
+    return add(conn, amount, "transfer_out", description, counterparty, day=day, **extra)
+
+
+def match(conn: sqlite3.Connection) -> invoice_link.MatchResult:
+    with ledger.transaction(conn):
+        return invoice_link.match(conn)
+
+
+def pairs(conn: sqlite3.Connection) -> dict[int, int]:
+    return {t: linked.invoice_id for t, linked in invoice_link.links(conn).items()}
+
+
+def status(conn: sqlite3.Connection, txn_id: int) -> str:
+    return str(
+        conn.execute("SELECT status FROM txn_invoice WHERE txn_id = ?", (txn_id,)).fetchone()[0]
+    )
+
+
+def test_labels() -> None:
+    assert invoice_link.label("tauron") == "Tauron"
+    assert invoice_link.label("mpwik") == "MPWiK"
+    assert invoice_link.label("inne-zrodlo") == "INNE-ZRODLO"
+
+
+# --- numer w tytule -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["TAURON FV-TEST-1001-26", "TAURON fv test 1001 26", "TAURON za FVTEST100126.", NUMBER],
+)
+def test_number_links_at_any_amount_and_date(conn: sqlite3.Connection, title: str) -> None:
+    invoice = inv(conn, pdf="a.pdf")
+    t = pay(conn, "-130.50", title, "TAURON SPRZEDAZ X", day="2026-12-30")
+    assert match(conn) == invoice_link.MatchResult(1, 0, 0)
+    assert invoice_link.links(conn) == {
+        t: invoice_link.Linked(invoice, "tauron", NUMBER, Decimal("100.00"), Decimal("30.50"), True)
+    }
+    assert status(conn, t) == "auto"
+
+
+def test_number_in_counterparty_and_negative_diff(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    t = pay(conn, "-60.00", "przelew", "Tauron FV-TEST-1001-26")
+    match(conn)
+    linked = invoice_link.links(conn, [t])[t]
+    assert linked.diff == Decimal("-40.00") and linked.pdf is False
+    assert invoice_link.links(conn, []) == {}
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["TAURON FV/TEST/1001/260", "TAURON XFV/TEST/1001/26", "TAURON FV/TEST/1001/2"],
+)
+def test_number_prefix_does_not_hit(conn: sqlite3.Connection, title: str) -> None:
+    inv(conn)
+    pay(conn, "-55.00", title)
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+
+
+def test_short_number_is_not_searched(conn: sqlite3.Connection) -> None:
+    inv(conn, "A/12/6")
+    pay(conn, "-55.00", "TAURON A/12/6")
+    assert match(conn).linked == 0
+
+
+def test_number_needs_vendor_payment(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn, "-100.00", f"SKLEP X {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+
+
+def test_number_in_two_payments_is_ambiguous(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn, "-50.00", f"TAURON {NUMBER}", day="2026-09-05")
+    pay(conn, "-50.00", f"TAURON {NUMBER}", day="2026-09-06")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_payment_with_two_numbers_is_ambiguous(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    inv(conn, "FV/TEST/1002/26")
+    pay(conn, "-100.00", f"TAURON {NUMBER} FV/TEST/1002/26")
+    assert match(conn) == invoice_link.MatchResult(0, 2, 0)
+
+
+def test_amount_pass_skips_payment_naming_an_invoice(conn: sqlite3.Connection) -> None:
+    inv(conn, NUMBER, "40.00", status="oplacona")
+    first = pay(conn, "-40.00", f"TAURON {NUMBER}")
+    match(conn)
+    second = inv(conn, "FV/TEST/1002/26", "70.00")
+    pay(conn, "-70.00", f"TAURON {NUMBER}", day="2026-09-11")  # numer innej faktury
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert list(pairs(conn)) == [first] and second not in pairs(conn).values()
+
+
+def test_number_pass_goes_first(conn: sqlite3.Connection) -> None:
+    a = inv(conn)
+    b = inv(conn, "FV/TEST/1002/26")
+    named = pay(conn, "-100.00", f"TAURON {NUMBER}", day="2026-09-09")
+    plain = pay(conn, "-100.00", day="2026-09-10")
+    assert match(conn) == invoice_link.MatchResult(2, 0, 0)
+    assert pairs(conn) == {named: a, plain: b}
+
+
+# --- kwota ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("amount", ["-100.00", "-101.24"])
+def test_amount_exact_or_with_fee(conn: sqlite3.Connection, amount: str) -> None:
+    invoice = inv(conn)
+    t = pay(conn, amount)
+    assert match(conn) == invoice_link.MatchResult(1, 0, 0)
+    assert pairs(conn) == {t: invoice}
+
+
+@pytest.mark.parametrize("amount", ["-100.01", "-99.99", "-102.48", "-98.76"])
+def test_amount_other_does_not_link(conn: sqlite3.Connection, amount: str) -> None:
+    inv(conn)
+    pay(conn, amount)
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+
+
+def test_mpwik_has_no_fee(conn: sqlite3.Connection) -> None:
+    invoice = inv(conn, source="mpwik")
+    pay(conn, "-101.24", "MPWIK OPLATA")
+    assert match(conn).linked == 0
+    t = pay(conn, "-100.00", "Wodociągi Miasta A", day="2026-09-11")
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: invoice}
+
+
+def test_vendor_payment_only_for_its_vendor(conn: sqlite3.Connection) -> None:
+    inv(conn, source="mpwik")
+    pay(conn, "-100.00", "TAURON OPLATA")
+    assert match(conn).linked == 0
+
+
+@pytest.mark.parametrize(
+    ("day", "due", "linked"),
+    [
+        ("2026-08-31", "2026-09-15", 0),
+        ("2026-09-01", "2026-09-15", 1),
+        ("2026-09-18", "2026-09-15", 1),
+        ("2026-09-19", "2026-09-15", 0),
+        ("2026-09-04", None, 1),
+        ("2026-09-05", None, 0),
+    ],
+)
+def test_date_window(conn: sqlite3.Connection, day: str, due: str | None, linked: int) -> None:
+    inv(conn, due=due)
+    pay(conn, day=day)
+    assert match(conn).linked == linked
+
+
+def test_payment_day_is_transaction_date(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn, day="2026-09-18", booking_date="2026-09-25")
+    assert match(conn).linked == 1
+
+
+def test_no_issue_date_links_only_by_number(conn: sqlite3.Connection) -> None:
+    inv(conn, issued=None)
+    pay(conn)
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    pay(conn, "-1.00", f"TAURON {NUMBER}")
+    assert match(conn).linked == 1
+
+
+def test_two_payments_stay_unlinked(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn, day="2026-09-05")
+    pay(conn, "-101.24", day="2026-09-06")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_one_payment_two_invoices_stay_unlinked(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    inv(conn, "FV/TEST/1002/26")
+    pay(conn)
+    assert match(conn) == invoice_link.MatchResult(0, 2, 0)
+
+
+@pytest.mark.parametrize("amount", ["0.00", "-100.00"])
+def test_non_positive_invoice_is_skipped(conn: sqlite3.Connection, amount: str) -> None:
+    inv(conn, amount=amount)
+    t = pay(conn, "-100.00", f"TAURON {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 0)
+    assert invoice_link.choices(conn, t) == []
+
+
+def test_income_own_transfer_and_pending_are_skipped(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    ids = [
+        pay(conn, "100.00", f"TAURON zwrot {NUMBER}"),
+        pay(conn, day="2026-09-11", transfer_group="t1"),
+        pay(conn, day="2026-09-12", status="PDNG"),
+    ]
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert all(invoice_link.choices(conn, t) == [] for t in ids)
+
+
+def test_unknown_source_is_not_matched(conn: sqlite3.Connection) -> None:
+    inv(conn, source="inne")
+    t = pay(conn, "-100.00", f"TAURON INNE {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 0)
+    assert invoice_link.choices(conn, t) == []
+
+
+def test_second_match_changes_nothing(conn: sqlite3.Connection) -> None:
+    invoice = inv(conn)
+    t = pay(conn)
+    assert match(conn).linked == 1
+    assert match(conn) == invoice_link.MatchResult(0, 0, 0)
+    assert pairs(conn) == {t: invoice}
+
+
+def test_category_is_untouched(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn)
+    sql = "SELECT category_id, category_source FROM txn"
+    before = [tuple(r) for r in conn.execute(sql)]
+    assert match(conn).linked == 1
+    assert [tuple(r) for r in conn.execute(sql)] == before
+
+
+# --- wybór i odłączenie ---------------------------------------------------------------------
+
+
+def test_choose_and_unlink(conn: sqlite3.Connection) -> None:
+    a = inv(conn)
+    b = inv(conn, "FV/TEST/1002/26", issued="2026-09-02")
+    t = pay(conn)
+    other = pay(conn, "-7.00", "SKLEP X")
+    assert [c.id for c in invoice_link.choices(conn, t)] == [b, a]  # od najnowszej
+    assert invoice_link.choices(conn, other) == []
+    with ledger.transaction(conn):
+        assert not invoice_link.choose(conn, t, 999)
+        assert not invoice_link.choose(conn, other, a)
+        assert invoice_link.choose(conn, t, a)
+    assert pairs(conn) == {t: a} and status(conn, t) == "chosen"
+    assert invoice_link.choices(conn, t) == []
+    with ledger.transaction(conn):
+        assert not invoice_link.choose(conn, t, b)  # transakcja już połączona
+        invoice_link.unlink(conn, t)
+        invoice_link.unlink(conn, t)  # drugi raz bez skutku
+    assert pairs(conn) == {}
+    assert [c.id for c in invoice_link.choices(conn, t)] == [b]
+    with ledger.transaction(conn):
+        assert not invoice_link.choose(conn, t, a)
+
+
+def test_choices_by_number(conn: sqlite3.Connection) -> None:
+    a = inv(conn)
+    t = pay(conn, "-1.00", f"TAURON {NUMBER}", day="2027-01-01")
+    assert [c.id for c in invoice_link.choices(conn, t)] == [a]
+
+
+def test_linked_invoice_is_not_offered(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    t = pay(conn, day="2026-09-05")
+    match(conn)
+    twin = pay(conn, day="2026-09-06")
+    assert pairs(conn) and t in pairs(conn)
+    assert invoice_link.choices(conn, twin) == []
+
+
+@pytest.mark.parametrize("title", ["TAURON OPLATA", f"TAURON {NUMBER}"])
+def test_rejected_pair_does_not_return(conn: sqlite3.Connection, title: str) -> None:
+    invoice = inv(conn)
+    t = pay(conn, description=title)
+    match(conn)
+    with ledger.transaction(conn):
+        invoice_link.unlink(conn, t)
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert invoice_link.choices(conn, t) == []
+    twin = pay(conn, description=title, day="2026-09-11")
+    assert match(conn).linked == 1
+    assert pairs(conn) == {twin: invoice}
+
+
+def test_delete_cascades(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    t = pay(conn)
+    match(conn)
+    conn.execute("DELETE FROM txn WHERE id = ?", (t,))
+    assert conn.execute("SELECT count(*) FROM txn_invoice").fetchone()[0] == 0
+
+
+# --- usługa ---------------------------------------------------------------------------------
+
+
+def _account(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO account (id, kind, currency, display_name, created_at) "
+        "VALUES (1, 'current', 'PLN', 'Rachunek', ?)",
+        (now_iso(),),
+    )
+
+
+def _write(service: Service, **over: Any) -> None:
+    item: dict[str, Any] = {
+        "numer": NUMBER,
+        "data_wystawienia": "2026-09-01",
+        "termin_platnosci": "2026-09-15",
+        "kwota": "100.00",
+        "do_zaplaty": "100.00",
+        "status": "nieoplacona",
+    }
+    item.update(over)
+    directory = service.settings.invoices_dir / "tauron"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "faktury.json").write_text(json.dumps({"faktury": [item]}), encoding="utf-8")
+
+
+def test_service_links_after_import(service: Service, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="budget.service")
+    _account(service.conn)
+    t = pay(service.conn, "-101.24")
+    _write(service)
+    assert service.load_invoices() == invoices.StoreResult(added=1, updated=0)
+    assert list(pairs(service.conn)) == [t]
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "1 połączonych" in text and "FV/TEST" not in text and "101" not in text
+
+
+def test_service_match_error_keeps_import(
+    service: Service, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _account(service.conn)
+    t = pay(service.conn)
+    _write(service)
+
+    def boom(conn: sqlite3.Connection) -> None:
+        invoice_link.choose(conn, t, 1)
+        raise RuntimeError("test")
+
+    monkeypatch.setattr(invoice_link, "match", boom)
+    assert service.load_invoices() == invoices.StoreResult(added=1, updated=0)
+    assert service.conn.execute("SELECT count(*) FROM invoice").fetchone()[0] == 1
+    assert pairs(service.conn) == {}  # transakcja dopasowania wycofana
+    assert logging.ERROR in [r.levelno for r in caplog.records]
+
+
+# --- panel ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def client(service: Service) -> AsyncIterator[httpx.AsyncClient]:
+    _account(service.conn)
+    async with _client(service) as c:
+        yield c
+
+
+def _results(page: str) -> str:
+    return page.split('id="inv-results"', 1)[1].split("</section>", 1)[0]
+
+
+async def test_screen_empty(client: httpx.AsyncClient) -> None:
+    r = await client.get("/faktury")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    assert "Brak faktur." in r.text and f'href="{INGRESS}/faktury"' in r.text
+
+
+async def test_screen_list_and_filters(client: httpx.AsyncClient, service: Service) -> None:
+    conn = service.conn
+    paid = inv(conn, NUMBER, "100.00", status="oplacona", pdf="a.pdf", gross="130.00")
+    inv(conn, "FV/TEST/1002/26", "55.00", source="mpwik", issued="2026-08-01", due="2026-08-15")
+    inv(conn, "FV/TEST/1003/26", "66.00", source="inne", issued="2099-01-01", due="2099-01-15")
+    pay(conn, "-101.24")
+    match(conn)
+
+    page = (await client.get("/faktury")).text
+    rows = _results(page)
+    order = [rows.index(n) for n in ("FV/TEST/1003/26", NUMBER, "FV/TEST/1002/26")]
+    assert order == sorted(order)
+    assert "Tauron" in rows and "MPWiK" in rows and "INNE" in rows
+    assert "opłacona" in rows and "brutto 130,00" in rows
+    assert rows.count("nieopłacona po terminie") == 1 and 'class="neg"' in rows
+    assert f'href="{INGRESS}/faktury/{paid}/pdf" target="_blank" rel="noopener"' in rows
+    assert rows.count(">PDF</a>") == 1
+    assert f'href="{INGRESS}/transactions?date_from=2026-09-10&amp;date_to=2026-09-10"' in rows
+    assert "101,24" in rows and "różnica +1,24" in rows
+
+    only = _results((await client.get("/faktury?source=mpwik")).text)
+    assert "FV/TEST/1002/26" in only and NUMBER not in only
+    only = _results((await client.get("/faktury?status=oplacona&source=")).text)
+    assert NUMBER in only and "FV/TEST/1002/26" not in only
+    junk = _results((await client.get("/faktury?source=zzz&status=zzz")).text)
+    assert NUMBER in junk and "FV/TEST/1002/26" in junk
+    none = _results((await client.get("/faktury?source=mpwik&status=oplacona")).text)
+    assert "Żadna faktura nie pasuje do filtrów." in none
+
+
+async def test_transactions_link_choice_and_unlink(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    conn = service.conn
+    a = inv(conn, pdf="a.pdf")
+    b = inv(conn, "FV/TEST/1002/26")
+    t = pay(conn, "-101.24")
+    url = f"/transactions/{t}/invoice"
+
+    editor = (await client.get(f"/transactions/{t}/category")).text
+    assert "Pasująca faktura" in editor and f'{{"invoice_id": {a}}}' in editor
+    assert f'hx-post="{INGRESS}{url}"' in editor and f'{{"invoice_id": {b}}}' in editor
+
+    r = await client.post(url, data={"invoice_id": "abc"})
+    assert "nie można już wybrać" in r.text and pairs(conn) == {}
+    r = await client.post(url, data={"invoice_id": str(a)})
+    assert pairs(conn) == {t: a}
+    assert f'href="{INGRESS}/faktury/{a}/pdf" target="_blank"' in r.text
+    assert ">faktura</a>" in r.text and "różnica +1,24" in r.text and "to nie ta faktura" in r.text
+    page = (await client.get("/transactions")).text
+    assert ">faktura</a>" in page and "różnica +1,24" in page and "to nie ta faktura" in page
+    again = (await client.get(f"/transactions/{t}/category")).text
+    assert "Pasująca faktura" not in again
+    cancel = (await client.get(f"/transactions/{t}/category?cancel=1")).text
+    assert ">faktura</a>" in cancel
+
+    r = await client.post(url, data={"action": "unlink"})
+    assert ">faktura</a>" not in r.text and pairs(conn) == {}
+    editor = (await client.get(f"/transactions/{t}/category")).text
+    assert f'{{"invoice_id": {a}}}' not in editor and f'{{"invoice_id": {b}}}' in editor
+    assert (await client.post("/transactions/999/invoice", data={})).status_code == 404
+
+
+async def test_transactions_link_without_pdf_or_diff(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    inv(service.conn)
+    pay(service.conn)
+    match(service.conn)
+    page = (await client.get("/transactions")).text
+    cell = page.split('class="cat"', 1)[1].split("</td>", 1)[0]
+    assert f'href="{INGRESS}/faktury">faktura</a>' in cell and "różnica" not in cell
+
+
+def test_invoice_ambiguous_by_number_is_not_linked_by_amount(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn, "-60.00", f"TAURON {NUMBER}")
+    pay(conn, "-40.00", f"TAURON {NUMBER}")
+    pay(conn, "-100.00")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+    assert pairs(conn) == {}

@@ -22,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from starlette.datastructures import FormData
 
-from budget import ledger, lidl_link, money, piggy, split
+from budget import invoice_link, ledger, lidl_link, money, piggy, split
 from budget.categorize import engine, rules, taxonomy
 from budget.categorize.rules import Conditions, Rule, RuleError, TextCondition
 from budget.categorize.taxonomy import TaxonomyError
@@ -171,6 +171,7 @@ def router(panel: Panel) -> APIRouter:
             receipts=(links := lidl_link.links(conn, [int(t["id"]) for t in rows])),
             foreign_receipts=foreign_receipts(set(links.values())),
             receipt_chains=receipt_chains(set(links.values())),
+            invoice_links=invoice_link.links(conn, [int(t["id"]) for t in rows]),
             repeatable={c.id for c in page_txns},
             total=total,
             page_no=page,  # `page` = nazwa ekranu w base.html (aktywna zakładka)
@@ -229,6 +230,7 @@ def router(panel: Panel) -> APIRouter:
             make_rule=requested(form),
             tree=taxonomy.tree(conn),
             lidl_choices=lidl_choices(int(t["id"])),
+            invoice_choices=invoice_link.choices(conn, int(t["id"])),
             **conditions_context(conn, shown, RULE),
         )
 
@@ -326,6 +328,7 @@ def router(panel: Panel) -> APIRouter:
             receipt=(receipt := lidl_link.links(conn, [tid]).get(tid)),
             foreign_receipts=foreign_receipts({receipt} if receipt else set()),
             receipt_chains=receipt_chains({receipt} if receipt else set()),
+            invoice=invoice_link.links(conn, [tid]).get(tid),
         )
 
     @r.post("/transactions/{txn_id}/lidl", response_class=HTMLResponse)
@@ -348,6 +351,27 @@ def router(panel: Panel) -> APIRouter:
             lidl_link.choose(conn, txn_id, receipt)
             engine.recategorize(conn)
         return shown(request, txn_row(conn, txn_id) or t)
+
+    @r.post("/transactions/{txn_id}/invoice", response_class=HTMLResponse)
+    async def choose_invoice(request: Request, txn_id: int) -> HTMLResponse:
+        """Wybór faktury dla płatności albo „to nie ta faktura”; kategorii nie rusza."""
+        t = txn_row(conn, txn_id)
+        if t is None:
+            return HTMLResponse("Nie ma takiej transakcji.", 404)
+        form = await request.form()
+        if form.get("action") == "unlink":
+            with ledger.transaction(conn):
+                invoice_link.unlink(conn, txn_id)
+            return shown(request, t)
+        try:
+            invoice_id = int(str(form.get("invoice_id") or ""))
+        except ValueError:
+            invoice_id = 0
+        with ledger.transaction(conn):
+            chosen = invoice_link.choose(conn, txn_id, invoice_id)
+        if not chosen:
+            return editor(request, t, error="Tej faktury nie można już wybrać.")
+        return shown(request, t)
 
     def split_editor(
         request: Request,

@@ -25,6 +25,7 @@ from budget import (
     invest_blogs,
     invest_sources,
     invest_why,
+    invoice_link,
     invoices,
     ledger,
     lidl_link,
@@ -167,7 +168,8 @@ class Service:
     # --- faktury (M37) ------------------------------------------------------------------------
 
     def load_invoices(self) -> invoices.StoreResult | None:
-        """Import faktur z plików źródeł; błąd nie zatrzymuje synchronizacji."""
+        """Import faktur z plików źródeł i dopasowanie do płatności; błąd nie zatrzymuje
+        synchronizacji."""
         try:
             found = invoices.load(self.settings.invoices_dir)
             with ledger.transaction(self.conn):
@@ -180,7 +182,22 @@ class Service:
                 "Faktury: %d wczytanych, %d nowych, %d zmienionych",
                 len(found), result.added, result.updated,
             )  # fmt: skip
+        self.link_invoices()
         return result
+
+    def link_invoices(self) -> None:
+        """Dopasowanie faktur do płatności; błąd nie cofa importu."""
+        try:
+            with ledger.transaction(self.conn):
+                result = invoice_link.match(self.conn)
+        except Exception:
+            log.exception("Błąd dopasowania faktur")
+            return
+        if result.linked or result.ambiguous or result.unmatched:
+            log.info(
+                "Faktury: %d połączonych, %d do wyboru, %d bez płatności",
+                result.linked, result.ambiguous, result.unmatched,
+            )  # fmt: skip
 
     # --- płatności cykliczne (M5b) ------------------------------------------------------------
 

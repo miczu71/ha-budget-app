@@ -28,6 +28,7 @@ TABS: dict[str, Tab] = {  # domyślna kolejność
     "card": Tab("Karta", "/card", ("card",)),
     "ask": Tab("Zapytaj", "/ask", ("ask",)),
     "recurring": Tab("Cykliczne", "/recurring", ("recurring", "series")),
+    "invoices": Tab("Faktury", "/faktury", ("invoices",)),
     "transactions": Tab("Transakcje", "/transactions", ("transactions",)),
 }
 
