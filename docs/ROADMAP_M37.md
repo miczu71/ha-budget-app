@@ -31,12 +31,13 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 
 | Etap | Stan |
 |---|---|
-| E0 sondy | (a) i (c) zrobione 2026-12-04; (b) czeka na wpis klucza w Advanced SSH (user) |
+| E0 sondy | zrobione 2026-12-04 (a, b, c) |
 | E1 eksport pv_roi | zrobione: pv_roi `f40ba35` (lokalnie), 1686 passed, verifier APPROVE |
 | E1-release | zrobione 2026-12-04: pv_roi **0.63.0** (release v0.63.0, ha-config `a64d451`), zainstalowane i sprawdzone na żywo |
-| E2 MPWiK | kod w stacku i obraz zbudowany 2026-12-04, 47/47 PDF w cache; wysyłka czeka na klucz (E0b) |
-| E3 | następny |
-| E4–E7 | do zrobienia |
+| E2 MPWiK | zrobione 2026-12-04: klucz w Advanced SSH, wysłane 47 PDF + faktury.json (na hoście 47/47, wszystkie opłacone) |
+| E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
+| E4 | następny (przed nim pytanie o prowizję, niżej) |
+| E5–E7 | do zrobienia |
 
 ## Wyniki E0
 
@@ -134,3 +135,15 @@ robię sam (stack i sondy).
 - Zgłoszone, nienaprawione (błędy sprzed M37 w pv_roi): pętla pobierania w `ebok_sync` łapie
   `EbokLoginBlocked` przez `except Exception`; `_invoice_train` gubi PDF stuba; uszkodzony
   `ebok_payment_state.json` czyta się po cichu jako `{}`.
+
+## Uwagi po E0b i E3
+
+- E0b: klucz dopisany 2026-12-04 przez Claude na polecenie usera (opcja `ssh.authorized_keys` Advanced SSH,
+  restart tylko tego add-onu). Sprawdzone: dowolna komenda, złe rozszerzenie, `../` i urwany przesył są
+  odrzucane, bez plików `.part`. Rollback: usunąć linię `mpwik-faktury` z opcji i zrestartować add-on.
+- E3: `invoice` ma liczbowe `id` i `UNIQUE (source, number)` (numery z `/` nie nadają się do URL).
+  Trasa `GET /faktury/<id>/pdf`; ekran „Faktury” i nawigacja dopiero w E4. Bez wpisu w CHANGELOG (przy wydaniu).
+- E3, nieblokujące: `id > 2^63` w trasie dałoby 500; przy symlinku wewnątrz katalogu nazwa pliku w
+  nagłówku pochodzi z celu dowiązania.
+- Dla E6: pierwszy import doda ok. 130 faktur z tym samym `first_seen` — „Nowa faktura” nie może ich
+  wszystkich zgłosić.
