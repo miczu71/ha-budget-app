@@ -1,12 +1,17 @@
+import sqlite3
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from budget import csv_import
+from budget import csv_import, invoices, ledger
 from budget.csv_import import CsvFormatError, collapse, parse, unwrap
 from budget.kinds import Kind
+
+from .test_ledger import accounts, api, conn, csv_bytes, cur_row, tx
+
+__all__ = ["accounts", "conn"]
 
 FIXTURE = Path(__file__).parent / "fixtures" / "millenet_sample.csv"
 HEADER = (
@@ -145,3 +150,60 @@ def test_balance_break_detected() -> None:
         ),
     )
     assert csv_import.balance_breaks(parse(data).rows) == [(2, Decimal("1.00"))]
+
+
+# --- wejście w okno API: faktury przy transakcji (M37) --------------------------------------
+
+
+def _invoice_id(conn: sqlite3.Connection, number: str) -> int:
+    invoice = invoices.Invoice(
+        source="tauron",
+        number=number,
+        issued_on="2026-09-01",
+        due_on="2026-09-15",
+        amount=Decimal("20.00"),
+        due_amount=Decimal("20.00"),
+        gross=None,
+        status="nieoplacona",
+        period_from=None,
+        period_to=None,
+        pdf=None,
+    )
+    with ledger.transaction(conn):
+        invoices.store(conn, [invoice])
+    row = conn.execute("SELECT id FROM invoice WHERE number = ?", (number,)).fetchone()
+    return int(row[0])
+
+
+@pytest.mark.parametrize("successor_has_own", [False, True])
+def test_invoice_link_and_rejects_move_to_api_successor(
+    conn: sqlite3.Connection,
+    accounts: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+    successor_has_own: bool,
+) -> None:
+    cur, _ = accounts
+    data = csv_bytes(
+        cur_row("2026-09-10", "ZAKUP - FIZ. UŻYCIE KARTY", "ZAKUP X", "-20.00", "80.00"),
+        cur_row("2026-09-01", "PRZELEW PRZYCHODZĄCY", "WPŁATA", "100.00", "100.00"),
+    )
+    ledger.ingest_csv(conn, data)
+    old = conn.execute("SELECT id FROM txn WHERE amount = '-20.00'").fetchone()[0]
+    linked, rejected, own = (_invoice_id(conn, f"FV/TEST/{n}/26") for n in (1, 2, 3))
+    conn.execute("INSERT INTO txn_invoice VALUES (?, ?, 'chosen')", (old, linked))
+    conn.execute("INSERT INTO txn_invoice_reject VALUES (?, ?)", (old, rejected))
+    with monkeypatch.context() as m:  # najpierw sam wpis z API, przeliczenie CSV niżej
+        m.setattr(ledger, "rebuild_derived", lambda conn: None)
+        api(conn, cur, [tx("R|1", "2026-09-10", "-20.00", "ZAKUP X")])
+    new = conn.execute("SELECT id FROM txn WHERE source = 'eb'").fetchone()[0]
+    if successor_has_own:  # następca dostał fakturę, zanim CSV został przeliczony
+        conn.execute("INSERT INTO txn_invoice VALUES (?, ?, 'auto')", (new, own))
+
+    with ledger.transaction(conn):
+        ledger.rebuild_derived(conn)
+
+    assert conn.execute("SELECT 1 FROM txn WHERE id = ?", (old,)).fetchone() is None
+    links = [tuple(r) for r in conn.execute("SELECT * FROM txn_invoice")]
+    assert links == [(new, own, "auto") if successor_has_own else (new, linked, "chosen")]
+    rejects = [tuple(r) for r in conn.execute("SELECT * FROM txn_invoice_reject")]
+    assert rejects == [(new, rejected)]

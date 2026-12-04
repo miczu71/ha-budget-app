@@ -34,7 +34,7 @@
         <td class="date inv-issued" data-label="wystawiona">{{ i.issued_on | pldate }}</td>
         <td class="date inv-due" data-label="termin">{{ i.due_on | pldate }}</td>
         <td class="num inv-amount">{{ i.amount | money("PLN") }}{% if i.gross and i.gross != i.amount %}<br><span class="muted small">brutto {{ i.gross | money("PLN") }}</span>{% endif %}</td>
-        <td class="inv-status">{% if i.overdue %}<span class="neg">nieopłacona po terminie</span>{% else %}{{ statuses.get(i.status, i.status) }}{% endif %}</td>
+        <td class="inv-status">{% if i.overdue %}<span class="neg">{{ statuses.get(i.status, i.status) }} po terminie</span>{% else %}{{ statuses.get(i.status, i.status) }}{% endif %}</td>
         <td class="inv-payment">{% if i.payment %}<a class="tap" href="{{ base }}/transactions?date_from={{ i.payment.day }}&amp;date_to={{ i.payment.day }}">{{ i.payment.day | pldate }} · {{ i.payment.paid | money("PLN") }}</a>{% if i.payment.diff %}<br><span class="muted small">różnica {{ "+" if i.payment.diff > 0 }}{{ i.payment.diff | money("PLN") }}</span>{% endif %}{% else %}—{% endif %}</td>
         <td class="inv-file">{% if i.pdf %}<a class="tap" href="{{ base }}/faktury/{{ i.id }}/pdf" target="_blank" rel="noopener">PDF</a>{% endif %}</td>
       </tr>

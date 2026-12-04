@@ -637,6 +637,11 @@ def _drop_csv_txn(conn: sqlite3.Connection, txn_id: int, successor: int | None) 
                 conn.execute(
                     "UPDATE txn_split SET txn_id = ? WHERE txn_id = ?", (successor, txn_id)
                 )
+        # faktura i odrzucone pary (M37); przy kolizji zostaje wpis następcy, resztę kasuje kaskada
+        for table in ("txn_invoice", "txn_invoice_reject"):
+            conn.execute(
+                f"UPDATE OR IGNORE {table} SET txn_id = ? WHERE txn_id = ?", (successor, txn_id)
+            )
     conn.execute("DELETE FROM txn WHERE id = ?", (txn_id,))
 
 

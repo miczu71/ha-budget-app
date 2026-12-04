@@ -2,7 +2,7 @@
 
 Każde źródło (np. add-on albo skrypt dostawcy) zapisuje `/share/faktury/<źródło>/faktury.json`,
 a obok PDF-y. Budżet czyta je tylko do odczytu; w tabeli `invoice` trzyma metadane i historię,
-więc faktura, która zniknęła z pliku, zostaje.
+więc faktura, która zniknęła z pliku, zostaje (z datą zniknięcia w `missing_since`).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal
@@ -41,6 +42,14 @@ class Invoice:
     period_from: str | None
     period_to: str | None
     pdf: str | None  # nazwa pliku w katalogu źródła
+
+
+class Loaded(list[Invoice]):
+    """Wynik `load`; `complete`: źródła, których plik wczytał się w całości."""
+
+    def __init__(self, invoices: Iterable[Invoice] = (), complete: Iterable[str] = ()) -> None:
+        super().__init__(invoices)
+        self.complete = frozenset(complete)
 
 
 @dataclass(frozen=True)
@@ -93,36 +102,40 @@ def _invoice(source: str, item: Any) -> Invoice | None:
     )
 
 
-def _load_source(directory: Path) -> list[Invoice]:
+def _load_source(directory: Path) -> tuple[list[Invoice], bool]:
+    """Faktury źródła i czy plik wczytał się w całości (bez błędu i pominiętych pozycji)."""
     path = directory / FILE_NAME
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
+        return [], False
     except (OSError, ValueError, RecursionError) as exc:
         log.warning("Faktury: nieczytelny %s (%s)", path, type(exc).__name__)
-        return []
+        return [], False
     items = data.get("faktury") if isinstance(data, dict) else None
     if not isinstance(items, list):
         log.warning("Faktury: zły kształt %s (brak listy `faktury`)", path)
-        return []
+        return [], False
     parsed = [_invoice(directory.name, item) for item in items]
     out = [i for i in parsed if i is not None]
     if skipped := len(parsed) - len(out):
         log.warning("Faktury (%s): pominięte wadliwe pozycje: %d", directory.name, skipped)
-    return out
+    return out, not skipped
 
 
-def load(root: Path) -> list[Invoice]:
+def load(root: Path) -> Loaded:
     """Faktury ze wszystkich źródeł; brak katalogu albo pliku = nic, złe źródło pomijane."""
     if not root.is_dir():
-        return []
-    return [
-        invoice
+        return Loaded()
+    found = {
+        directory.name: _load_source(directory)
         for directory in sorted(root.iterdir())
         if _SOURCE_RE.fullmatch(directory.name) and directory.is_dir()
-        for invoice in _load_source(directory)
-    ]
+    }
+    return Loaded(
+        (invoice for items, _ in found.values() for invoice in items),
+        (source for source, (_, complete) in found.items() if complete),
+    )
 
 
 def _values(invoice: Invoice) -> dict[str, str | None]:
@@ -131,7 +144,9 @@ def _values(invoice: Invoice) -> dict[str, str | None]:
 
 
 def store(conn: sqlite3.Connection, invoices: list[Invoice]) -> StoreResult:
-    """Dodaj albo zaktualizuj po (źródło, numer); nic nie kasuje. Transakcję otwiera wołający."""
+    """Dodaj albo zaktualizuj po (źródło, numer); nic nie kasuje. Gdy `invoices` to wynik `load`,
+    faktury nieobecne w kompletnie wczytanym pliku dostają `missing_since`. Transakcję otwiera
+    wołający."""
     added = updated = 0
     for invoice in invoices:
         new = _values(invoice)
@@ -150,6 +165,7 @@ def store(conn: sqlite3.Connection, invoices: list[Invoice]) -> StoreResult:
             added += 1
             continue
         new["pdf"] = new["pdf"] or old["pdf"]  # chwilowy brak PDF w eksporcie go nie gubi
+        new["missing_since"] = None  # faktura wróciła do pliku
         if all(old[k] == v for k, v in new.items()):
             continue
         row = {**new, "updated_at": now}
@@ -158,7 +174,22 @@ def store(conn: sqlite3.Connection, invoices: list[Invoice]) -> StoreResult:
             {**row, "id": old["id"]},
         )
         updated += 1
+    if isinstance(invoices, Loaded):
+        _mark_missing(conn, invoices)
     return StoreResult(added, updated)
+
+
+def _mark_missing(conn: sqlite3.Connection, found: Loaded) -> None:
+    present = {(i.source, i.number) for i in found}
+    now = db.now_iso()
+    for source in found.complete:
+        rows = conn.execute(
+            "SELECT id, number FROM invoice WHERE source = ? AND missing_since IS NULL", (source,)
+        ).fetchall()
+        conn.executemany(
+            "UPDATE invoice SET missing_since = ? WHERE id = ?",
+            [(now, r["id"]) for r in rows if (source, r["number"]) not in present],
+        )
 
 
 def pdf_path(conn: sqlite3.Connection, root: Path, invoice_id: int) -> Path | None:

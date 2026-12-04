@@ -139,17 +139,21 @@ def _free(conn: sqlite3.Connection) -> list[Choice]:
 
 
 def unpaid(conn: sqlite3.Connection) -> list[Bill]:
-    """Faktury bez płatności, nieopłacone albo częściowo, z dodatnim „do zapłaty” (każde źródło);
-    od najstarszego terminu. Sam brak powiązania nie wystarcza."""
+    """Faktury nieopłacone albo częściowo, z dodatnim „do zapłaty” (każde źródło), obecne w pliku
+    źródła; od najstarszego terminu. Sam brak powiązania nie wystarcza. Połączona z płatnością
+    zostaje tylko częściowo opłacona, gdy płatność jest mniejsza niż kwota faktury."""
     rows = conn.execute(
-        "SELECT id, source, due_on, due_amount FROM invoice "
-        "WHERE status IN ('nieoplacona', 'czesciowo') "
-        "AND id NOT IN (SELECT invoice_id FROM txn_invoice) ORDER BY due_on, id"
+        "SELECT i.id, i.source, i.due_on, i.due_amount, i.status, i.amount, t.amount "
+        "FROM invoice i LEFT JOIN txn_invoice l ON l.invoice_id = i.id "
+        "LEFT JOIN txn t ON t.id = l.txn_id "
+        "WHERE i.status IN ('nieoplacona', 'czesciowo') AND i.missing_since IS NULL "
+        "ORDER BY i.due_on, i.id"
     )
     return [
-        Bill(int(i), source, date.fromisoformat(due) if due else None, Decimal(amount))
-        for i, source, due, amount in rows
-        if Decimal(amount) > 0
+        Bill(int(i), source, date.fromisoformat(due) if due else None, Decimal(due_amount))
+        for i, source, due, due_amount, status, amount, paid in rows
+        if Decimal(due_amount) > 0
+        and (paid is None or (status == "czesciowo" and -Decimal(paid) < Decimal(amount)))
     ]
 
 

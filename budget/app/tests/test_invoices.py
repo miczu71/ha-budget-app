@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sqlite3
@@ -15,12 +16,15 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from budget import invoices, ledger
+from budget import __main__ as entry
+from budget import invoice_link, invoices, ledger, sync_service
 from budget.ha_client import HAClient
 from budget.service import Service
 from budget.settings import Settings
 from budget.storage import db
 from budget.web.app import create_app
+
+from .test_categorize_engine import add
 
 
 def _item(number: str = "F/TEST/1/26", **over: Any) -> dict[str, Any]:
@@ -193,6 +197,7 @@ def test_store_adds(conn: sqlite3.Connection, clock_iso: list[str]) -> None:
         "pdf": "F_TEST_1_26.pdf",
         "first_seen": clock_iso[0],
         "updated_at": clock_iso[0],
+        "missing_since": None,
     }
     assert (second["source"], second["gross"]) == ("beta", "15.00")
 
@@ -226,6 +231,81 @@ def test_store_keeps_pdf(conn: sqlite3.Connection, clock_iso: list[str]) -> None
     assert _rows(conn) == before
     assert _store(conn, _invoice(pdf="nowy.pdf")).updated == 1
     assert _rows(conn)[0]["pdf"] == "nowy.pdf"
+
+
+# --- faktura nieobecna w pliku źródła -------------------------------------------------------
+
+
+def _import(conn: sqlite3.Connection, root: Path) -> invoices.StoreResult:
+    with ledger.transaction(conn):
+        return invoices.store(conn, invoices.load(root))
+
+
+def _missing(conn: sqlite3.Connection) -> dict[str, str | None]:
+    return {f"{r['source']}:{r['number']}": r["missing_since"] for r in _rows(conn)}
+
+
+def test_missing_invoice_is_marked_and_returns(
+    conn: sqlite3.Connection, tmp_path: Path, clock_iso: list[str]
+) -> None:
+    both = [_item(), _item("F/TEST/2/26")]
+    _write(tmp_path, "alfa", both)
+    _write(tmp_path, "beta", [_item()])
+    _import(conn, tmp_path)
+    assert set(_missing(conn).values()) == {None}
+
+    first = clock_iso[0] = "2026-01-07T10:00:00+00:00"
+    _write(tmp_path, "alfa", [_item()])
+    _import(conn, tmp_path)
+    expected = {"alfa:F/TEST/1/26": None, "alfa:F/TEST/2/26": first, "beta:F/TEST/1/26": None}
+    assert _missing(conn) == expected
+    assert [b.source for b in invoice_link.unpaid(conn)] == ["alfa", "beta"]
+
+    clock_iso[0] = "2026-01-08T10:00:00+00:00"
+    _import(conn, tmp_path)
+    assert _missing(conn) == expected  # data pierwszego zniknięcia zostaje
+
+    _write(tmp_path, "alfa", both)
+    assert _import(conn, tmp_path).added == 0
+    assert set(_missing(conn).values()) == {None}
+    assert len(invoice_link.unpaid(conn)) == 3
+
+
+def test_empty_complete_file_marks_all(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    _write(tmp_path, "alfa", [_item()])
+    _import(conn, tmp_path)
+    _write(tmp_path, "alfa", [])
+    _import(conn, tmp_path)
+    assert None not in _missing(conn).values()
+    assert invoice_link.unpaid(conn) == []
+    assert len(_rows(conn)) == 1  # historia zostaje
+
+
+@pytest.mark.parametrize("text", [None, "{nie json", "{}", [_item("")]])
+def test_incomplete_file_marks_nothing(
+    conn: sqlite3.Connection, tmp_path: Path, text: str | list[Any] | None
+) -> None:
+    directory = _write(tmp_path, "alfa", [_item()])
+    _import(conn, tmp_path)
+    if text is None:
+        (directory / "faktury.json").unlink()
+    else:
+        _write(tmp_path, "alfa", text)
+    _import(conn, tmp_path)
+    assert set(_missing(conn).values()) == {None}
+
+
+def test_missing_invoice_keeps_payment_link(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    _write(tmp_path, "alfa", [_item()])
+    _import(conn, tmp_path)
+    conn.execute(
+        "INSERT INTO account (id, kind, currency, created_at) VALUES (1, 'current', 'PLN', 'x')"
+    )
+    txn_id = add(conn, "-12.30", "transfer_out", "SKLEP X", day="2026-01-10")
+    conn.execute("INSERT INTO txn_invoice VALUES (?, ?, 'chosen')", (txn_id, _rows(conn)[0]["id"]))
+    _write(tmp_path, "alfa", [])
+    _import(conn, tmp_path)
+    assert list(invoice_link.links(conn)) == [txn_id]
 
 
 # --- usługa ---------------------------------------------------------------------------------
@@ -267,6 +347,44 @@ def test_service_load_error_is_logged(
     assert service.load_invoices() is None
     assert _rows(service.conn) == []  # transakcja wycofana
     assert [r.levelno for r in caplog.records] == [logging.ERROR]
+
+
+async def test_sync_imports_invoices(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = sync_service.SyncResult("ok", "test", "2026-01-06T10:00:00+00:00")
+
+    async def fake_sync(*args: Any, **kwargs: Any) -> sync_service.SyncResult:
+        return result
+
+    async def nothing() -> None:
+        return None
+
+    monkeypatch.setattr(service, "eb_client", contextlib.nullcontext)
+    monkeypatch.setattr(sync_service, "sync", fake_sync)
+    monkeypatch.setattr(service, "refresh", nothing)
+    monkeypatch.setattr(service, "refresh_calendar", nothing)
+    monkeypatch.setattr(service, "suggest_later", lambda: None)
+    _write(service.settings.invoices_dir, "alfa", [_item()])
+    assert await service.sync("test") is result
+    assert [r["number"] for r in _rows(service.conn)] == ["F/TEST/1/26"]
+
+
+async def test_start_imports_invoices(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Server:
+        def __init__(self, config: Any) -> None:
+            self.config = config
+
+        async def serve(self) -> None:
+            return None
+
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    monkeypatch.setattr(entry.uvicorn, "Server", Server)
+    _write(service.settings.invoices_dir, "alfa", [_item()])
+    await entry.serve(service.settings)
+    started = db.connect(service.settings.db_path)
+    try:
+        assert [r["number"] for r in _rows(started)] == ["F/TEST/1/26"]
+    finally:
+        started.close()
 
 
 # --- PDF ------------------------------------------------------------------------------------

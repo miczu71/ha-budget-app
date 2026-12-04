@@ -87,3 +87,19 @@ def test_registered_in_bell(conn: sqlite3.Connection) -> None:
     found = inbox.items(Snapshot(conn), NOW, inbox.BalanceMemo())
 
     assert any(i.kind.startswith("invoice_") for i in found)
+
+
+def test_partial_linked_to_smaller_payment_stays_in_bell(conn: sqlite3.Connection) -> None:
+    invoice_id = inv(conn, "300.00", "2026-09-30", status="czesciowo", due_amount="180.00")
+    link(conn, add(conn, "-120.00", "transfer_out", "TAURON"), invoice_id)
+
+    (card,) = cards(conn)
+
+    assert card.title == f"Faktura po terminie Tauron: {pl(180, 'PLN')} (termin 30.09.2026)"
+
+
+def test_invoice_missing_from_source_has_no_card(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    conn.execute("UPDATE invoice SET missing_since = '2026-09-30T10:00:00+00:00'")
+
+    assert cards(conn) == []

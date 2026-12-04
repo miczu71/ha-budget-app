@@ -41,12 +41,13 @@ def router(panel: Panel) -> APIRouter:
         ):
             hit = linked[txn_id]
             payments[hit.invoice_id] = {"day": day, "paid": -Decimal(amount), "diff": hit.diff}
-        today = service.now().date().isoformat()
+        today = service.now().date()
+        overdue = {b.invoice_id for b in invoice_link.unpaid(conn) if b.due_on and b.due_on < today}
         rows = [
             {
                 **dict(i),
                 "vendor": sources[i["source"]],
-                "overdue": i["status"] == "nieoplacona" and (i["due_on"] or today) < today,
+                "overdue": i["id"] in overdue,
                 "payment": payments.get(i["id"]),
             }
             for i in conn.execute(

@@ -6,6 +6,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -511,3 +512,75 @@ def test_invoice_ambiguous_by_number_is_not_linked_by_amount(conn: sqlite3.Conne
     pay(conn, "-100.00")
     assert match(conn) == invoice_link.MatchResult(0, 1, 0)
     assert pairs(conn) == {}
+
+
+# --- co jest do zapłaty (unpaid, „po terminie”) ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status_", "paid", "open_"),
+    [
+        ("czesciowo", "-40.00", True),
+        ("czesciowo", "-100.00", False),
+        ("czesciowo", "-101.24", False),
+        ("nieoplacona", "-40.00", False),
+    ],
+)
+def test_unpaid_linked_partial(
+    conn: sqlite3.Connection, status_: str, paid: str, open_: bool
+) -> None:
+    invoice = inv(conn, status=status_)
+    conn.execute("UPDATE invoice SET due_amount = '60.00'")
+    t = pay(conn, paid, f"TAURON {NUMBER}")
+    match(conn)
+    assert pairs(conn) == {t: invoice}
+    expected = [(invoice, Decimal("60.00"))] if open_ else []
+    assert [(b.invoice_id, b.amount) for b in invoice_link.unpaid(conn)] == expected
+
+
+def test_unpaid_linked_partial_without_due_amount(conn: sqlite3.Connection) -> None:
+    inv(conn, status="czesciowo")
+    conn.execute("UPDATE invoice SET due_amount = '0.00'")
+    pay(conn, "-40.00", f"TAURON {NUMBER}")
+    assert match(conn).linked == 1
+    assert invoice_link.unpaid(conn) == []
+
+
+@pytest.mark.parametrize(
+    ("status_", "due_amount", "linked", "overdue"),
+    [
+        ("nieoplacona", "100.00", False, True),
+        ("nieoplacona", "100.00", True, False),
+        ("nieoplacona", "0.00", False, False),
+        ("czesciowo", "60.00", False, True),
+        ("czesciowo", "60.00", True, True),
+        ("oplacona", "0.00", False, False),
+    ],
+)
+async def test_screen_overdue_follows_unpaid(
+    client: httpx.AsyncClient,
+    service: Service,
+    status_: str,
+    due_amount: str,
+    linked: bool,
+    overdue: bool,
+) -> None:
+    inv(service.conn, status=status_, due="2026-09-15")
+    service.conn.execute("UPDATE invoice SET due_amount = ?", (due_amount,))
+    if linked:
+        pay(service.conn, "-40.00", f"TAURON {NUMBER}")
+        assert match(service.conn).linked == 1
+    rows = _results((await client.get("/faktury")).text)
+    assert ("po terminie" in rows) is overdue
+    assert ('class="neg"' in rows) is overdue
+    if overdue and status_ == "czesciowo":
+        assert "częściowo opłacona po terminie" in rows
+
+
+@pytest.mark.parametrize(("offset", "overdue"), [(-1, True), (0, False)])
+async def test_screen_overdue_needs_past_due(
+    client: httpx.AsyncClient, service: Service, offset: int, overdue: bool
+) -> None:
+    due_on = service.now().date() + timedelta(days=offset)
+    inv(service.conn, due=due_on.isoformat())
+    assert ("po terminie" in _results((await client.get("/faktury")).text)) is overdue
