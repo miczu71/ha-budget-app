@@ -34,6 +34,7 @@ from budget.web import (
     routes_import,
     routes_inbox,
     routes_invest,
+    routes_invoices,
     routes_loan,
     routes_networth,
     routes_piggy,
@@ -115,6 +116,7 @@ def create_app(service: Service, *, dev: bool = False) -> FastAPI:
         routes_year,
         routes_recap,
         routes_tabs,
+        routes_invoices,
     ):
         app.include_router(module.router(panel))
 

@@ -152,6 +152,10 @@ class Settings(BaseModel):
         return self.share_dir / "lidl" / "receipts.json"
 
     @property
+    def invoices_dir(self) -> Path:
+        return self.share_dir / "faktury"
+
+    @property
     def db_path(self) -> Path:
         return self.data_dir / "budget.db"
 

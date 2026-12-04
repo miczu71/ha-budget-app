@@ -48,6 +48,7 @@ async def serve(settings: Settings) -> None:
     if (slug := await ha.self_slug()) is not None:
         service.notifier.panel_url = f"/app/{slug}"  # HA ≥ 2026.9: /hassio/ingress/ = 404
     service.link_lidl()  # paragony Lidl od razu po aktualizacji, nie dopiero po synchronizacji
+    service.load_invoices()
 
     tasks: list[asyncio.Task[None]] = []
     mqtt = await ha.mqtt_service()

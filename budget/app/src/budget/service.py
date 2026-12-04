@@ -25,6 +25,7 @@ from budget import (
     invest_blogs,
     invest_sources,
     invest_why,
+    invoices,
     ledger,
     lidl_link,
     loan,
@@ -136,6 +137,7 @@ class Service:
             )
         self.last_result = result
         self.link_lidl()
+        self.load_invoices()
         self.detect_series()
         await self.refresh()
         await self.refresh_calendar()
@@ -159,6 +161,24 @@ class Service:
             log.info(
                 "Paragony Lidl: %d połączonych, %d do wyboru, %d bez płatności, %s zł poza spoż.",
                 result.linked, result.ambiguous, result.unmatched, result.moved,
+            )  # fmt: skip
+        return result
+
+    # --- faktury (M37) ------------------------------------------------------------------------
+
+    def load_invoices(self) -> invoices.StoreResult | None:
+        """Import faktur z plików źródeł; błąd nie zatrzymuje synchronizacji."""
+        try:
+            found = invoices.load(self.settings.invoices_dir)
+            with ledger.transaction(self.conn):
+                result = invoices.store(self.conn, found)
+        except Exception:
+            log.exception("Błąd importu faktur")
+            return None
+        if found:
+            log.info(
+                "Faktury: %d wczytanych, %d nowych, %d zmienionych",
+                len(found), result.added, result.updated,
             )  # fmt: skip
         return result
 
