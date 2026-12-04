@@ -1092,3 +1092,23 @@ form.lidl-map select { width: 100%; }
 /* Loga banków (E3): 20 px, kwadrat; monogram jest inline SVG tej samej klasy. */
 .bank-logo, .store-logo { width: 20px; height: 20px; border-radius: 4px; vertical-align: -4px; flex: none; object-fit: contain; margin-right: 4px; }
 /* Logo sieci przy paragonie (E28.3): jak logo banku. */
+
+/* faktury (M37 E4) */
+table.inv td { vertical-align: baseline; }
+table.inv td.inv-number { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  table.inv, table.inv tbody { display: block; }
+  table.inv thead { display: none; }
+  table.inv tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  table.inv td { border: 0; padding: 0; }
+  table.inv .inv-vendor { grid-area: 1 / 1; font-weight: 600; }
+  table.inv .inv-amount { grid-area: 1 / 2 / span 2 / auto; font-size: 15px; }
+  table.inv .inv-number { grid-area: 2 / 1; color: var(--muted); font-size: 12px; }
+  table.inv .inv-issued { grid-area: 3 / 1; }
+  table.inv .inv-due { grid-area: 3 / 2; text-align: right; }
+  table.inv .inv-issued, table.inv .inv-due { color: var(--muted); font-size: 12px; }
+  table.inv td[data-label]::before { content: attr(data-label) " "; }
+  table.inv .inv-status { grid-area: 4 / 1 / auto / span 2; }
+  table.inv .inv-payment { grid-area: 5 / 1; }
+  table.inv .inv-file { grid-area: 5 / 2; text-align: right; }
+}

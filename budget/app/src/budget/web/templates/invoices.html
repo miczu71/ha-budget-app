@@ -24,19 +24,19 @@
 <section class="card" id="inv-results">
   {% if rows %}
   <p class="search-count small muted">{{ rows | length }} {{ rows | length | plural("faktura", "faktury", "faktur") }}{% if f.source or f.status %} · <a class="tap" href="{{ base }}/faktury">wyczyść filtry</a>{% endif %}</p>
-  <div class="table-wrap"><table>
+  <div class="table-wrap"><table class="inv">
     <thead><tr><th>Dostawca</th><th>Numer</th><th>Wystawiona</th><th>Termin</th><th class="num">Kwota</th><th>Status</th><th>Płatność</th><th>Plik</th></tr></thead>
     <tbody>
     {% for i in rows %}
       <tr>
-        <td>{{ i.vendor }}</td>
-        <td>{{ i.number }}</td>
-        <td class="date">{{ i.issued_on | pldate }}</td>
-        <td class="date">{{ i.due_on | pldate }}</td>
-        <td class="num">{{ i.amount | money("PLN") }}{% if i.gross and i.gross != i.amount %}<br><span class="muted small">brutto {{ i.gross | money("PLN") }}</span>{% endif %}</td>
-        <td>{% if i.overdue %}<span class="neg">nieopłacona po terminie</span>{% else %}{{ statuses.get(i.status, i.status) }}{% endif %}</td>
-        <td>{% if i.payment %}<a class="tap" href="{{ base }}/transactions?date_from={{ i.payment.day }}&amp;date_to={{ i.payment.day }}">{{ i.payment.day | pldate }} · {{ i.payment.paid | money("PLN") }}</a>{% if i.payment.diff %}<br><span class="muted small">różnica {{ "+" if i.payment.diff > 0 }}{{ i.payment.diff | money("PLN") }}</span>{% endif %}{% else %}—{% endif %}</td>
-        <td>{% if i.pdf %}<a class="tap" href="{{ base }}/faktury/{{ i.id }}/pdf" target="_blank" rel="noopener">PDF</a>{% endif %}</td>
+        <td class="inv-vendor">{{ i.vendor }}</td>
+        <td class="inv-number">{{ i.number }}</td>
+        <td class="date inv-issued" data-label="wystawiona">{{ i.issued_on | pldate }}</td>
+        <td class="date inv-due" data-label="termin">{{ i.due_on | pldate }}</td>
+        <td class="num inv-amount">{{ i.amount | money("PLN") }}{% if i.gross and i.gross != i.amount %}<br><span class="muted small">brutto {{ i.gross | money("PLN") }}</span>{% endif %}</td>
+        <td class="inv-status">{% if i.overdue %}<span class="neg">nieopłacona po terminie</span>{% else %}{{ statuses.get(i.status, i.status) }}{% endif %}</td>
+        <td class="inv-payment">{% if i.payment %}<a class="tap" href="{{ base }}/transactions?date_from={{ i.payment.day }}&amp;date_to={{ i.payment.day }}">{{ i.payment.day | pldate }} · {{ i.payment.paid | money("PLN") }}</a>{% if i.payment.diff %}<br><span class="muted small">różnica {{ "+" if i.payment.diff > 0 }}{{ i.payment.diff | money("PLN") }}</span>{% endif %}{% else %}—{% endif %}</td>
+        <td class="inv-file">{% if i.pdf %}<a class="tap" href="{{ base }}/faktury/{{ i.id }}/pdf" target="_blank" rel="noopener">PDF</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
