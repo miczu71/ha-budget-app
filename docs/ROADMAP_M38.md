@@ -86,7 +86,7 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 | Etap | Stan |
 |---|---|
 | E0a skrypt Google | zrobione 2026-12-04: wdrożony przez usera, serwer łączy się z aplikacją |
-| E0b próbka | w toku: liczby z części historii (niżej); backfill idzie co godzinę |
+| E0b próbka | zrobione 2026-12-04 na części historii (backfill trwa, co godzinę) |
 | E0c pomiar odczytu | — |
 | E1 stack | — |
 | E2 import | — |
@@ -105,8 +105,14 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 
 - Wyszukiwanie: 314 maili z PDF w 24 miesiącach; po drugim przebiegu przetworzone 55 (126 plików, 42 MB).
   Maile o fakturze bez załącznika: 3.
-- Z 126 plików 70 pochodzi od banków, ubezpieczycieli i dostawców mediów (pominięte po nadawcy, nie pobrane
-  na serwer). Pozostałe 56 (heurystyka `sample.py`, bez weryfikacji ręcznej): 22 faktury, 5 niepewnych,
-  27 nie-faktur, 1 skan bez tekstu, 1 duplikat. NIP tylko w 6 fakturach (dużo zagranicznych).
-- Wniosek: potrzebna lista pomijanych nadawców; część nadawców wysyła fakturę i potwierdzenie osobno
-  (dedup po numerze).
+- Maile ze słowem o fakturze i bez załącznika: 3 (żaden z nich nie wygląda na sklep).
+- Stan po trzecim odczycie (228 plików, 11 pominiętych jako dublujące inne źródła), heurystyka `sample.py`
+  bez weryfikacji ręcznej: 56 faktur, 6 niepewnych, 132 nie-faktury, 20 duplikatów, 1 skan, 2 z hasłem
+  lub błędem. NIP w 28 fakturach.
+- Decyzja (po uwadze usera, że faktury telekomu przychodzą spod domeny wyglądającej na bankową): nie
+  filtrujemy po nadawcy, o przyjęciu decyduje treść PDF. Pomijane tylko źródła już zbierane (media).
+  Banki i ubezpieczyciele: tylko odczyt lokalny, nigdy zewnętrzne AI (`LOCAL_ONLY`); w ich plikach
+  0 faktur.
+- Dla E1: duplikaty plików są częste (dedup po sumie kontrolnej i po numerze; faktura i potwierdzenie
+  zapłaty bywają osobno), korekty heurystyka odrzuca (do rozstrzygnięcia).
+- Dla E0c: wzorzec ok. 20 faktur czyta Claude (zgoda usera). PDF-y próbki: `~/dev/faktury-spike/pdf`.
