@@ -169,13 +169,13 @@ def test_replace_takes_nearest_open_term_of_vendor_series() -> None:
     ]
     vendors = {1: "tauron", 2: "mpwik", 4: "tauron", 5: "tauron"}
     left, replaced = forecast.replace_estimates(dues, [bill(9)], vendors)
-    assert left == dues[1:] and replaced == {9: 1}
+    assert left == dues[1:] and replaced == {9: dues[0]}
 
 
 def test_replace_late_term() -> None:
     dues = [due(1, date(2026, 9, 25), "200", "out", sch.LATE)]
     left, replaced = forecast.replace_estimates(dues, [bill()], {1: "tauron"})
-    assert left == [] and replaced == {1: 1}
+    assert left == [] and replaced == {1: dues[0]}
 
 
 @pytest.mark.parametrize(
@@ -184,14 +184,21 @@ def test_replace_late_term() -> None:
 def test_replace_only_within_match_days(days: int, replaces: bool) -> None:
     dues = [due(1, date(2026, 10, 6) + timedelta(days=days), "200", "out")]
     left, replaced = forecast.replace_estimates(dues, [bill()], {1: "tauron"})
-    assert (left == [], replaced == {1: 1}) == (replaces, replaces)
+    assert (left == [], replaced == {1: dues[0]}) == (replaces, replaces)
 
 
 def test_replace_two_bills_share_one_term_and_undated_replaces_nothing() -> None:
     dues = [due(1, date(2026, 10, 7), "200", "out"), due(1, date(2026, 11, 7), "200", "out")]
     bills = [bill(1), bill(2, date(2026, 10, 9)), bill(3, None)]
     left, replaced = forecast.replace_estimates(dues, bills, {1: "tauron"})
-    assert left == dues[1:] and replaced == {1: 1, 2: 1}
+    assert left == dues[1:] and replaced == {1: dues[0], 2: dues[0]}
+
+
+def test_replace_second_bill_prefers_series_not_yet_replaced() -> None:
+    dues = [due(1, date(2026, 10, 7), "200", "out"), due(2, date(2026, 10, 14), "90", "out")]
+    bills = [bill(1), bill(2, date(2026, 10, 8))]  # obie bliżej serii 1
+    left, replaced = forecast.replace_estimates(dues, bills, {1: "tauron", 2: "tauron"})
+    assert left == [] and replaced == {1: dues[0], 2: dues[1]}
 
 
 # --- seria dostawcy (reguła 4) --------------------------------------------------------------
@@ -235,6 +242,21 @@ def test_held_bills_take_what_series_leave_in_pending() -> None:
     assert forecast.held_bills(bills, dues, Decimal(5410), TODAY) == frozenset({1, 3})
     assert forecast.held_bills(bills, dues, Decimal(5200), TODAY) == frozenset({3})
     assert forecast.held_bills(bills, dues, Decimal(0), TODAY) == frozenset()
+
+
+@pytest.mark.parametrize(("days", "taken"), [(sch.MATCH_DAYS, True), (sch.MATCH_DAYS + 1, False)])
+def test_held_bills_skip_long_overdue(days: int, taken: bool) -> None:
+    bills = [bill(1, TODAY - timedelta(days=days))]
+    assert forecast.held_bills(bills, [], Decimal(300), TODAY) == frozenset({1} if taken else ())
+
+
+def test_held_bills_use_replaced_estimate_when_earlier() -> None:
+    bills = [bill(1, date(2026, 10, 9))]  # termin po dniu migawki
+    assert forecast.held_bills(bills, [], Decimal(300), TODAY, {1: TODAY}) == frozenset({1})
+    later = {1: date(2026, 10, 4)}
+    assert forecast.held_bills(bills, [], Decimal(300), TODAY, later) == frozenset()
+    past = [bill(1, date(2026, 10, 1))]  # termin faktury wcześniejszy niż szacunek
+    assert forecast.held_bills(past, [], Decimal(300), TODAY, later) == frozenset({1})
 
 
 # --- całość z bazy --------------------------------------------------------------------------
@@ -337,11 +359,28 @@ def test_build_bill_of_piggy_covered_series_costs_nothing(conn: sqlite3.Connecti
     yearly = serie(conn, "tauron", "480.00", cadence="Y")
     add(conn, "-480.00", "card", "F1", "ODBIORCA tauron", day="2025-10-05")
     piggy_of(conn, target="", due_date="", series_id=yearly, opening_balance="500")
-    inv(conn, "510.00")
+    inv(conn, "500.00")
     fc = forecast_of(conn)
     [e] = bill_events(fc)
     assert e.covered and e.amount == 0
     assert fc.bills == [] and fc.series_out == 0
+
+
+def test_build_piggy_covers_bills_only_up_to_its_balance(conn: sqlite3.Connection) -> None:
+    seeded(conn)
+    yearly = serie(conn, "tauron", "480.00", cadence="Y")
+    add(conn, "-480.00", "card", "F1", "ODBIORCA tauron", day="2025-10-05")
+    piggy_of(conn, target="", due_date="", series_id=yearly, opening_balance="500")
+    later = inv(conn, "250.00", "2026-10-09", number="FV/TEST/2002/26")
+    first = inv(conn, "300.00")  # termin 6.10 — bierze z salda pierwsza
+    last = inv(conn, "40.00", "2026-10-10", number="FV/TEST/2003/26")
+    fc = forecast_of(conn)
+    assert [(e.bill.invoice_id, e.covered, e.amount) for e in bill_events(fc) if e.bill] == [
+        (first, True, 0),
+        (later, False, Decimal(-50)),
+        (last, False, Decimal(-40)),
+    ]
+    assert fc.bills_total == Decimal(90) and fc.at_payday == fc.free_now - 90
 
 
 def test_build_bill_already_held_by_bank(conn: sqlite3.Connection) -> None:
@@ -353,6 +392,26 @@ def test_build_bill_already_held_by_bank(conn: sqlite3.Connection) -> None:
     [e] = bill_events(fc)
     assert e.held and e.amount == 0
     assert fc.bills == [] and fc.series_out == 0 and fc.days[0][1] == Decimal("2000.00")
+
+
+def test_build_long_overdue_bill_is_not_held(conn: sqlite3.Connection) -> None:
+    snapshot(conn, 1, "ITBD", "2300.00", "2026-10-03T10:00:00+02:00")
+    snapshot(conn, 1, "ITAV", "2000.00", "2026-10-03T10:00:00+02:00")
+    inv(conn, due_on="2026-09-10")
+    fc = forecast_of(conn)
+    [e] = bill_events(fc)
+    assert not e.held and e.amount == Decimal(-300)
+
+
+def test_build_bill_paid_early_is_held_by_estimate_date(conn: sqlite3.Connection) -> None:
+    serie(conn, "tauron", "300.00")  # termin 7.
+    snapshot(conn, 1, "ITBD", "2300.00", "2026-10-07T04:30:00+00:00")
+    snapshot(conn, 1, "ITAV", "2000.00", "2026-10-07T04:30:00+00:00")
+    inv(conn, due_on="2026-10-15")
+    fc = forecast_of(conn, today=date(2026, 10, 7))
+    [e] = bill_events(fc)
+    assert e.held and e.amount == 0
+    assert fc.bills == [] and fc.series_out == 0 and fc.at_payday == Decimal("2000.00")
 
 
 def test_build_replaced_term_does_not_use_up_pending(conn: sqlite3.Connection) -> None:

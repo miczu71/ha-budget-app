@@ -13,7 +13,8 @@ bez takiej serii horyzont kończy się z miesiącem. Saldo na dzień wypłaty je
 wpłynięciem, bo tam leży dno. Termin wypłaty w miesiącu można przestawić ręcznie (M21 E1,
 `schedule.set_override`).
 Nieopłacone faktury (M37 E5) schodzą w terminie (zaległe i bez terminu dziś); faktura z terminem
-zastępuje szacunek najbliższego terminu serii swojego dostawcy.
+zastępuje szacunek najbliższego terminu serii swojego dostawcy. Faktury serii pokrytej skarbonką
+płaci skarbonka tylko do jej salda.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
 
@@ -316,13 +317,27 @@ def held(dues: Sequence[schedule.Due], pending: Decimal, as_of: date) -> frozens
 
 
 def held_bills(
-    bills: Sequence[Bill], dues: Sequence[schedule.Due], pending: Decimal, as_of: date
+    bills: Sequence[Bill],
+    dues: Sequence[schedule.Due],
+    pending: Decimal,
+    as_of: date,
+    estimates: Mapping[int, date] | None = None,
 ) -> frozenset[int]:
     """Faktury już zdjęte z salda: jak `held`, w tym, co z `pending` zostało po seriach z `dues`.
-    Faktura bez terminu nie jest brana."""
+    Faktura bez terminu nie jest brana, tak samo z terminem starszym niż `schedule.MATCH_DAYS` dni.
+    `estimates` (faktura → termin zastąpionego szacunku serii): wcześniejszy z obu terminów
+    wystarcza, by uznać fakturę za zapłaconą przed terminem."""
     left = _held_dues(dues, pending, as_of)[1]
     out: set[int] = set()
-    dated = [(b.due_on, b.invoice_id, b) for b in bills if b.due_on and b.due_on <= as_of]
+    estimates = estimates or {}
+    oldest = as_of - timedelta(days=schedule.MATCH_DAYS)
+    dated = [
+        (b.due_on, b.invoice_id, b)
+        for b in bills
+        if b.due_on
+        and b.due_on >= oldest
+        and min(b.due_on, estimates.get(b.invoice_id, b.due_on)) <= as_of
+    ]
     for _, invoice_id, b in sorted(dated, key=lambda p: p[:2]):
         if b.amount <= left:
             out.add(invoice_id)
@@ -332,18 +347,20 @@ def held_bills(
 
 def replace_estimates(
     dues: Sequence[schedule.Due], bills: Sequence[Bill], vendors: Mapping[int, str]
-) -> tuple[list[schedule.Due], dict[int, int]]:
+) -> tuple[list[schedule.Due], dict[int, schedule.Due]]:
     """Faktura z terminem zastępuje szacunek: najbliższy jej terminu (do `schedule.MATCH_DAYS` dni)
     oczekiwany albo spóźniony termin serii wydatkowej jej dostawcy (`vendors`: seria → źródło).
-    Zwraca pozostałe terminy i mapę: faktura → zastąpiona seria. Kilka faktur może trafić w ten
+    Przy kilku seriach dostawcy faktura woli tę, której żadna wcześniejsza nie zastąpiła.
+    Zwraca pozostałe terminy i mapę: faktura → zastąpiony termin. Kilka faktur może trafić w ten
     sam termin — znika raz."""
     gone: set[int] = set()  # pozycje w `dues`
-    replaced: dict[int, int] = {}
+    replaced: dict[int, schedule.Due] = {}
     for b in bills:
         if b.due_on is None:
             continue
+        used = {d.series.id for d in replaced.values()}
         near = [
-            (abs((d.due - b.due_on).days), d.due, d.series.name, i)
+            (d.series.id in used, abs((d.due - b.due_on).days), d.due, d.series.name, i)
             for i, d in enumerate(dues)
             if d.series.direction == "out"
             and d.status in (schedule.EXPECTED, schedule.LATE)
@@ -352,10 +369,33 @@ def replace_estimates(
             and abs((d.due - b.due_on).days) <= schedule.MATCH_DAYS
         ]
         if near:
-            i = min(near)[3]
+            i = min(near)[-1]
             gone.add(i)
-            replaced[b.invoice_id] = dues[i].series.id
+            replaced[b.invoice_id] = dues[i]
     return [d for i, d in enumerate(dues) if i not in gone], replaced
+
+
+def _cover_bills(
+    bills: Sequence[Bill], replaced: Mapping[int, schedule.Due], saved: Mapping[int, Decimal]
+) -> tuple[list[Bill], frozenset[int]]:
+    """Faktury zastępujące terminy serii pokrytych skarbonką (`saved`: seria → saldo skarbonek)
+    płaci skarbonka w kolejności `bills`, do wyczerpania salda. Zwraca faktury (częściowo pokryta
+    z kwotą = reszta) i id pokrytych w całości."""
+    left = dict(saved)
+    out: list[Bill] = []
+    covered: set[int] = set()
+    for b in bills:
+        d = replaced.get(b.invoice_id)
+        if d is not None and d.series.id in left:
+            sid = d.series.id
+            if b.amount <= left[sid]:
+                covered.add(b.invoice_id)
+                left[sid] -= b.amount
+            else:
+                b = replace(b, amount=b.amount - left[sid])
+                left[sid] = ZERO
+        out.append(b)
+    return out, frozenset(covered)
 
 
 def project(
@@ -532,10 +572,14 @@ def build(
     )
     as_of = datetime.fromisoformat(balances.fetched_at).astimezone(now.tzinfo).date()
     bills = invoice_link.unpaid(snap.conn)
-    replaced: dict[int, int] = {}
+    replaced: dict[int, schedule.Due] = {}
     if bills:
         dues, replaced = replace_estimates(dues, bills, invoice_link.vendor_series(snap))
-    covered_bills = frozenset(i for i, sid in replaced.items() if sid in covered)
+    saved = {
+        sid: max(sum((s.balance for s in piggies if s.piggy.series_id == sid), ZERO), ZERO)
+        for sid in covered
+    }
+    bills, covered_bills = _cover_bills(bills, replaced, saved)
     uncovered = [d for d in dues if d.series.id not in covered]
     p = project(
         free_now=free_now,
@@ -552,6 +596,7 @@ def build(
             uncovered,
             balances.pending,
             as_of,
+            {i: d.due for i, d in replaced.items() if d.due},
         ),
     )
     if p.payday_series_id != payday_id:
