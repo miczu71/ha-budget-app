@@ -28,6 +28,15 @@ STATUSES = ("oplacona", "nieoplacona", "czesciowo", "w_toku")
 FEEDS_KEY = "invoice_feeds"  # kv: źródło → data ostatniego odczytanego eksportu
 _SOURCE_RE = re.compile(r"[a-z0-9_-]+")
 _PDF_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.pdf")
+_CURRENCY_RE = re.compile(r"[A-Za-z]{3}")
+
+
+@dataclass(frozen=True)
+class Item:
+    """Pozycja faktury."""
+
+    name: str
+    amount: Decimal
 
 
 @dataclass(frozen=True)
@@ -43,6 +52,11 @@ class Invoice:
     period_from: str | None
     period_to: str | None
     pdf: str | None  # nazwa pliku w katalogu źródła
+    seller: str | None = None
+    seller_nip: str | None = None
+    currency: str = "PLN"  # "" = nieznana
+    needs_review: bool = False
+    items: tuple[Item, ...] = ()  # tabela `invoice_item`
 
 
 class Loaded(list[Invoice]):
@@ -86,6 +100,23 @@ def _pdf_name(value: Any) -> str | None:
     return value if isinstance(value, str) and _PDF_RE.fullmatch(value) else None
 
 
+def _text(value: Any) -> str | None:
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
+def _currency(value: Any) -> str:
+    """Trzy litery → kod waluty; cokolwiek innego → "" (nieznana, nie zgadujemy złotych)."""
+    return value.upper() if isinstance(value, str) and _CURRENCY_RE.fullmatch(value) else ""
+
+
+def _items(value: Any) -> tuple[Item, ...]:
+    """Pozycje faktury; wadliwa (bez nazwy albo kwoty) jest pomijana."""
+    if not isinstance(value, list):
+        return ()
+    found = ((_text(v.get("nazwa")), _amount(v.get("kwota"))) for v in value if isinstance(v, dict))
+    return tuple(Item(name, amount) for name, amount in found if name and amount is not None)
+
+
 def _invoice(source: str, item: Any) -> Invoice | None:
     if not isinstance(item, dict):
         return None
@@ -107,6 +138,11 @@ def _invoice(source: str, item: Any) -> Invoice | None:
         period_from=_date(item.get("okres_od")),
         period_to=_date(item.get("okres_do")),
         pdf=_pdf_name(item.get("pdf")),
+        seller=_text(item.get("sprzedawca")),
+        seller_nip=_text(item.get("nip")),
+        currency=_currency(item.get("waluta", "PLN")),  # stare źródła nie mają klucza
+        needs_review=item.get("do_sprawdzenia") is True,
+        items=_items(item.get("pozycje")),
     )
 
 
@@ -149,9 +185,32 @@ def load(root: Path) -> Loaded:
     )
 
 
-def _values(invoice: Invoice) -> dict[str, str | None]:
-    """Pola faktury w zapisie bazy (kwoty jako kanoniczny tekst)."""
-    return {k: money.fmt(v) if isinstance(v, Decimal) else v for k, v in asdict(invoice).items()}
+def _values(invoice: Invoice) -> dict[str, str | int | None]:
+    """Kolumny tabeli `invoice` w zapisie bazy (kwoty jako kanoniczny tekst); bez pozycji."""
+    values = {k: money.fmt(v) if isinstance(v, Decimal) else v for k, v in asdict(invoice).items()}
+    del values["items"]
+    values["needs_review"] = int(invoice.needs_review)
+    return values
+
+
+def _item_values(invoice: Invoice) -> list[tuple[str, str]]:
+    return [(i.name, money.fmt(i.amount)) for i in invoice.items]
+
+
+def _stored_items(conn: sqlite3.Connection, invoice_id: int) -> list[tuple[str, str]]:
+    rows = conn.execute(
+        "SELECT name, amount FROM invoice_item WHERE invoice_id = ? ORDER BY position",
+        (invoice_id,),
+    )
+    return [(name, amount) for name, amount in rows]
+
+
+def _write_items(conn: sqlite3.Connection, invoice_id: int, items: list[tuple[str, str]]) -> None:
+    conn.execute("DELETE FROM invoice_item WHERE invoice_id = ?", (invoice_id,))
+    conn.executemany(
+        "INSERT INTO invoice_item (invoice_id, position, name, amount) VALUES (?, ?, ?, ?)",
+        [(invoice_id, position, *item) for position, item in enumerate(items)],
+    )
 
 
 def store(conn: sqlite3.Connection, invoices: list[Invoice]) -> StoreResult:
@@ -161,6 +220,7 @@ def store(conn: sqlite3.Connection, invoices: list[Invoice]) -> StoreResult:
     added = updated = 0
     for invoice in invoices:
         new = _values(invoice)
+        items = _item_values(invoice)
         old = conn.execute(
             "SELECT * FROM invoice WHERE source = ? AND number = ?",
             (invoice.source, invoice.number),
@@ -168,22 +228,26 @@ def store(conn: sqlite3.Connection, invoices: list[Invoice]) -> StoreResult:
         now = db.now_iso()
         if old is None:
             row = {**new, "first_seen": now, "updated_at": now}
-            conn.execute(
+            cursor = conn.execute(
                 f"INSERT INTO invoice ({', '.join(row)}) "
                 f"VALUES ({', '.join(f':{k}' for k in row)})",
                 row,
             )
+            _write_items(conn, int(cursor.lastrowid or 0), items)
             added += 1
             continue
         new["pdf"] = new["pdf"] or old["pdf"]  # chwilowy brak PDF w eksporcie go nie gubi
         new["missing_since"] = None  # faktura wróciła do pliku
-        if all(old[k] == v for k, v in new.items()):
+        items_changed = items != _stored_items(conn, old["id"])
+        if not items_changed and all(old[k] == v for k, v in new.items()):
             continue
         row = {**new, "updated_at": now}
         conn.execute(
             f"UPDATE invoice SET {', '.join(f'{k} = :{k}' for k in row)} WHERE id = :id",
             {**row, "id": old["id"]},
         )
+        if items_changed:
+            _write_items(conn, old["id"], items)
         updated += 1
     if isinstance(invoices, Loaded):
         _mark_missing(conn, invoices)

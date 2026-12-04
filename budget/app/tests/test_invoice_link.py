@@ -88,6 +88,8 @@ def status(conn: sqlite3.Connection, txn_id: int) -> str:
 def test_labels() -> None:
     assert invoice_link.label("tauron") == "Tauron"
     assert invoice_link.label("mpwik") == "MPWiK"
+    assert invoice_link.label("poczta") == "Z poczty"
+    assert "poczta" not in invoice_link.VENDORS
     assert invoice_link.label("inne-zrodlo") == "INNE-ZRODLO"
 
 
@@ -544,6 +546,61 @@ def test_unpaid_linked_partial_without_due_amount(conn: sqlite3.Connection) -> N
     pay(conn, "-40.00", f"TAURON {NUMBER}")
     assert match(conn).linked == 1
     assert invoice_link.unpaid(conn) == []
+
+
+@pytest.mark.parametrize(("currency", "open_"), [("PLN", True), ("EUR", False), ("", False)])
+def test_unpaid_only_pln(conn: sqlite3.Connection, currency: str, open_: bool) -> None:
+    invoice = inv(conn, source="poczta")
+    conn.execute("UPDATE invoice SET currency = ?", (currency,))
+    assert [b.invoice_id for b in invoice_link.unpaid(conn)] == ([invoice] if open_ else [])
+
+
+def _mail_row(page: str) -> str:
+    return _results(page).split("<tbody>", 1)[1].split("</tr>", 1)[0]
+
+
+def _cell(row: str, name: str) -> str:
+    return row.split(f"inv-{name}", 1)[1].split("</td>", 1)[0]
+
+
+async def test_screen_foreign_currency_seller_and_review(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    invoice = inv(service.conn, source="poczta", amount="100.00", gross="130.00", status="oplacona")
+    service.conn.execute(
+        "UPDATE invoice SET currency = 'EUR', seller = 'Sklep X', needs_review = 1"
+    )
+    t = pay(service.conn, "-430.00", "SKLEP X")
+    service.conn.execute("INSERT INTO txn_invoice VALUES (?, ?, 'chosen')", (t, invoice))
+    page = (await client.get("/faktury")).text
+    assert ">Z poczty</option>" in page
+    row = _mail_row(page)
+    assert "Sklep X" in _cell(row, "vendor") and "Z poczty" not in row
+    amount = _cell(row, "amount")
+    assert "100,00\xa0€" in amount and "brutto 130,00\xa0€" in amount and "zł" not in amount
+    payment = _cell(row, "payment")
+    assert "430,00\xa0zł" in payment and "różnica" not in payment
+    assert '<br><span class="muted small">do sprawdzenia</span>' in _cell(row, "status")
+
+
+@pytest.mark.parametrize("currency", ["", "USD"])
+async def test_screen_other_currency_is_not_zloty(
+    client: httpx.AsyncClient, service: Service, currency: str
+) -> None:
+    inv(service.conn, source="poczta")
+    service.conn.execute("UPDATE invoice SET currency = ?", (currency,))
+    row = _mail_row((await client.get("/faktury")).text)
+    assert "100,00" in _cell(row, "amount") and "zł" not in _cell(row, "amount")
+    assert "po terminie" not in row
+
+
+async def test_screen_without_seller_shows_source(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    inv(service.conn, source="poczta")
+    row = _mail_row((await client.get("/faktury")).text)
+    assert "Z poczty" in _cell(row, "vendor")
+    assert "100,00\xa0zł" in _cell(row, "amount") and "do sprawdzenia" not in row
 
 
 @pytest.mark.parametrize(

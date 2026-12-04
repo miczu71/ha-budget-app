@@ -37,9 +37,12 @@ VENDORS = {
 }
 
 
+LABELS = {"poczta": "Z poczty"}  # źródła bez jednego dostawcy
+
+
 def label(source: str) -> str:
     vendor = VENDORS.get(source)
-    return vendor.label if vendor else source.upper()
+    return vendor.label if vendor else LABELS.get(source, source.upper())
 
 
 @dataclass(frozen=True)
@@ -141,12 +144,14 @@ def _free(conn: sqlite3.Connection) -> list[Choice]:
 def unpaid(conn: sqlite3.Connection) -> list[Bill]:
     """Faktury nieopłacone albo częściowo, z dodatnim „do zapłaty” (każde źródło), obecne w pliku
     źródła; od najstarszego terminu. Sam brak powiązania nie wystarcza. Połączona z płatnością
-    zostaje tylko częściowo opłacona, gdy płatność jest mniejsza niż kwota faktury."""
+    zostaje tylko częściowo opłacona, gdy płatność jest mniejsza niż kwota faktury. Tylko PLN: inna
+    albo nieznana waluta nie może udawać złotych."""
     rows = conn.execute(
         "SELECT i.id, i.source, i.due_on, i.due_amount, i.status, i.amount, t.amount "
         "FROM invoice i LEFT JOIN txn_invoice l ON l.invoice_id = i.id "
         "LEFT JOIN txn t ON t.id = l.txn_id "
         "WHERE i.status IN ('nieoplacona', 'czesciowo') AND i.missing_since IS NULL "
+        "AND i.currency = 'PLN' "
         "ORDER BY i.due_on, i.id"
     )
     return [

@@ -125,6 +125,90 @@ def test_load_faulty_items(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> 
     assert "F/TEST" not in record.getMessage()
 
 
+def test_load_mail_fields(tmp_path: Path) -> None:
+    item = _item(
+        sprzedawca="  Sklep X  ",
+        nip=" 0000000000 ",
+        waluta="EUR",
+        do_sprawdzenia=True,
+        pozycje=[{"nazwa": " Rzecz A ", "kwota": 10}, {"nazwa": "Rzecz B", "kwota": "2,30"}],
+    )
+    _write(tmp_path, "poczta", [item])
+    (invoice,) = invoices.load(tmp_path)
+    assert (invoice.seller, invoice.seller_nip) == ("Sklep X", "0000000000")
+    assert (invoice.currency, invoice.needs_review) == ("EUR", True)
+    assert invoice.items == (
+        invoices.Item("Rzecz A", Decimal("10.00")),
+        invoices.Item("Rzecz B", Decimal("2.30")),
+    )
+
+
+def test_load_old_source_defaults(tmp_path: Path) -> None:
+    _write(tmp_path, "alfa", [_item()])
+    (invoice,) = invoices.load(tmp_path)
+    assert (invoice.seller, invoice.seller_nip) == (None, None)
+    assert (invoice.currency, invoice.needs_review, invoice.items) == ("PLN", False, ())
+
+
+@pytest.mark.parametrize("value", ["", "   ", 7, None, ["Sklep X"]])
+def test_load_bad_seller_is_none(tmp_path: Path, value: Any) -> None:
+    _write(tmp_path, "poczta", [_item(sprzedawca=value, nip=value)])
+    (invoice,) = invoices.load(tmp_path)
+    assert (invoice.seller, invoice.seller_nip) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("value", "currency"),
+    [
+        ("PLN", "PLN"),
+        ("eur", "EUR"),
+        ("", ""),
+        ("złote", ""),
+        ("zł", ""),
+        ("EURO", ""),
+        ("E1R", ""),
+        ("EUR\n", ""),
+        (None, ""),
+        (978, ""),
+    ],
+)
+def test_load_currency(tmp_path: Path, value: Any, currency: str) -> None:
+    _write(tmp_path, "poczta", [_item(waluta=value)])
+    (invoice,) = invoices.load(tmp_path)
+    assert invoice.currency == currency
+
+
+@pytest.mark.parametrize("value", [False, 1, "true", "tak", None])
+def test_load_needs_review_only_json_true(tmp_path: Path, value: Any) -> None:
+    _write(tmp_path, "poczta", [_item(do_sprawdzenia=value)])
+    (invoice,) = invoices.load(tmp_path)
+    assert invoice.needs_review is False
+
+
+def test_load_faulty_positions_are_skipped(tmp_path: Path) -> None:
+    positions: list[Any] = [
+        "tekst",
+        {"kwota": 1},
+        {"nazwa": "  ", "kwota": 1},
+        {"nazwa": 5, "kwota": 1},
+        {"nazwa": "Rzecz A"},
+        {"nazwa": "Rzecz B", "kwota": "abc"},
+        {"nazwa": "Rzecz C", "kwota": ""},
+        {"nazwa": "Rzecz D", "kwota": -1.5},
+    ]
+    _write(tmp_path, "poczta", [_item(pozycje=positions)])
+    found = invoices.load(tmp_path)
+    assert found[0].items == (invoices.Item("Rzecz D", Decimal("-1.50")),)
+    assert found.complete == {"poczta"}
+
+
+@pytest.mark.parametrize("value", [None, "tekst", 5, {"nazwa": "Rzecz A", "kwota": 1}])
+def test_load_positions_not_a_list(tmp_path: Path, value: Any) -> None:
+    _write(tmp_path, "poczta", [_item(pozycje=value)])
+    found = invoices.load(tmp_path)
+    assert found[0].items == () and found.complete == {"poczta"}
+
+
 @pytest.mark.parametrize(
     "name",
     ["../x.pdf", "a/b.pdf", ".ukryty.pdf", "x.txt", "x.pdf\n", "", 5, "/etc/x.pdf"],
@@ -198,6 +282,10 @@ def test_store_adds(conn: sqlite3.Connection, clock_iso: list[str]) -> None:
         "first_seen": clock_iso[0],
         "updated_at": clock_iso[0],
         "missing_since": None,
+        "seller": None,
+        "seller_nip": None,
+        "currency": "PLN",
+        "needs_review": 0,
     }
     assert (second["source"], second["gross"]) == ("beta", "15.00")
 
@@ -231,6 +319,96 @@ def test_store_keeps_pdf(conn: sqlite3.Connection, clock_iso: list[str]) -> None
     assert _rows(conn) == before
     assert _store(conn, _invoice(pdf="nowy.pdf")).updated == 1
     assert _rows(conn)[0]["pdf"] == "nowy.pdf"
+
+
+def _item_rows(conn: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    sql = (
+        "SELECT invoice_id, position, name, amount FROM invoice_item ORDER BY invoice_id, position"
+    )
+    return [tuple(r) for r in conn.execute(sql)]
+
+
+ITEMS = (invoices.Item("Rzecz B", Decimal("10")), invoices.Item("Rzecz A", Decimal("2.3")))
+
+
+def _mail(**over: Any) -> invoices.Invoice:
+    fields: dict[str, Any] = {
+        "source": "poczta",
+        "seller": "Sklep X",
+        "seller_nip": "0000000000",
+        "currency": "EUR",
+        "needs_review": True,
+        "items": ITEMS,
+    }
+    return _invoice(**{**fields, **over})
+
+
+def test_store_mail_fields_and_positions(conn: sqlite3.Connection) -> None:
+    _store(conn, _mail())
+    (row,) = _rows(conn)
+    assert (row["seller"], row["seller_nip"]) == ("Sklep X", "0000000000")
+    assert (row["currency"], row["needs_review"]) == ("EUR", 1)
+    assert _item_rows(conn) == [
+        (row["id"], 0, "Rzecz B", "10.00"),
+        (row["id"], 1, "Rzecz A", "2.30"),
+    ]
+
+
+def test_store_same_mail_changes_nothing(conn: sqlite3.Connection, clock_iso: list[str]) -> None:
+    _store(conn, _mail())
+    before = (_rows(conn), _item_rows(conn))
+    clock_iso[0] = "2026-01-07T10:00:00+00:00"
+    changes = conn.total_changes
+    assert _store(conn, _mail()) == invoices.StoreResult(added=0, updated=0)
+    assert conn.total_changes == changes
+    assert (_rows(conn), _item_rows(conn)) == before
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        ITEMS[::-1],  # sama kolejność
+        ITEMS[:1],
+        (ITEMS[0], invoices.Item("Rzecz A", Decimal("2.31"))),
+        (*ITEMS, invoices.Item("Rzecz C", Decimal(1))),
+        (),
+    ],
+)
+def test_store_changed_positions_only(
+    conn: sqlite3.Connection, clock_iso: list[str], items: tuple[invoices.Item, ...]
+) -> None:
+    _store(conn, _mail(), _mail(number="F/TEST/2/26"))
+    other = _item_rows(conn)[2:]
+    clock_iso[0] = "2026-01-07T10:00:00+00:00"
+    result = _store(conn, _mail(items=items))
+    assert result == invoices.StoreResult(added=0, updated=1)
+    first, second = _rows(conn)
+    assert first["updated_at"] == clock_iso[0] != second["updated_at"]
+    expected = [(first["id"], n, i.name, f"{i.amount:.2f}") for n, i in enumerate(items)]
+    assert _item_rows(conn) == expected + other
+
+
+def test_delete_invoice_removes_positions(conn: sqlite3.Connection) -> None:
+    _store(conn, _mail())
+    conn.execute("DELETE FROM invoice")
+    assert _item_rows(conn) == []
+
+
+def test_migration_035_keeps_existing_invoices(conn: sqlite3.Connection) -> None:
+    _store(conn, _invoice())
+    conn.execute("DROP TABLE invoice_item")  # stan sprzed migracji 035
+    for column in ("seller", "seller_nip", "currency", "needs_review"):
+        conn.execute(f"ALTER TABLE invoice DROP COLUMN {column}")
+    conn.execute("PRAGMA user_version = 34")
+    assert db.migrate(conn) >= 35
+    (row,) = _rows(conn)
+    assert (row["number"], row["seller"], row["currency"], row["needs_review"]) == (
+        "F/TEST/1/26",
+        None,
+        "PLN",
+        0,
+    )
+    assert _item_rows(conn) == []
 
 
 # --- faktura nieobecna w pliku źródła -------------------------------------------------------
