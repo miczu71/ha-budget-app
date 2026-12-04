@@ -1,0 +1,108 @@
+# M37 — magazyn faktur w Budżecie (plan po wywiadzie 2026-12-04)
+
+## Context
+Budżet ma zbierać faktury za media (Tauron, MPWiK, kolejne) z PDF-ami, pokazywać je na ekranie „Faktury”,
+przy transakcji płatności, w prognozie „Do wypłaty” i w dzwonku. Faktury Tauronu zostają w pv_roi, które
+je eksportuje, tak jak Zakupy eksportują paragony. Decyzje usera:
+- Tauron: pv_roi pisze plik do `/share`, tak jak `budget_feed.py` w Zakupach (bez HTTP).
+- MPWiK: skrypt na TrueNAS pobiera **pełne PDF-y** i wysyła je z JSON-em po SSH. Ma własny klucz, ograniczony
+  do `/share/faktury/mpwik`.
+- Przeglądarka: lista z filtrem i podglądem PDF obu źródeł. Budżet serwuje PDF prosto z `/share`
+  (tylko odczyt), a w bazie trzyma metadane i historię.
+- Push MPWiK i przypomnienia pv_roi wyłączamy po wdrożeniu dzwonka (ostatni etap).
+
+Podsumowanie: z wyniku korzysta user w Budżecie (Ingress). Automatycznie dzieją się eksport ze źródeł,
+import przy sync, dopasowanie, prognoza i dzwonek. Za zgodą usera: dopisanie klucza do Advanced SSH
+i wyłączenie starych powiadomień. Sukces: ostatnie płatności obu dostawców mają fakturę z PDF-em,
+nieopłacona faktura jest w „Do wypłaty”, a dzwonek zgadza się ze statusami.
+
+## Kontrakt źródła (wspólny)
+`/share/faktury/<zrodlo>/faktury.json`, zapis atomowy (`.tmp` + rename):
+`{"zrodlo","wygenerowano","faktury":[{numer, data_wystawienia, kwota, termin_platnosci, do_zaplaty,
+status: oplacona|nieoplacona|czesciowo|w_toku, brutto?, okres_od?, okres_do?, pdf?}]}`, a obok PDF-y `<pdf>`.
+Nazwa PDF jest oczyszczona (`[A-Za-z0-9._-]+\.pdf`), bo numery faktur mają `/`. Budżet sprawdza basename
+i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Brak pliku albo zły JSON:
+źródło jest cicho pomijane i nic nie znika z tabeli.
+
+`kwota` i `do_zaplaty` to kwota przelewu; `brutto` (opcjonalne) to kwota z faktury, gdy się różni
+(depozyt prosumencki). `termin_platnosci` może być `null` (noty).
+
+## Status
+
+| Etap | Stan |
+|---|---|
+| E0 sondy | (a) i (c) zrobione 2026-12-04; (b) czeka na wpis klucza w Advanced SSH |
+| E1 eksport pv_roi | w toku |
+| E2–E7 | do zrobienia |
+
+## Wyniki E0
+
+- **(a) MPWiK:** `GET /frontend-api/v1/podmioty/<p>/faktury/<id_faktury>/pdf` → `{istnieje, dostepny}`;
+  przy `dostepny=false` powtórzyć po kilku sekundach, potem
+  `GET /frontend-api/v1/podmioty/<p>/faktura/<id_faktury>/tresc-pdf` → `application/pdf` (~600 KB).
+  Rekord faktury ma `id_faktury` i `pdf: bool`.
+- **(b) transport:** na hoście HA nie ma `rrsync` ani `sftp-server`, więc forced command to jednolinijkowy
+  odbiornik `sh` (`<nazwa> <bajty>`, treść na stdin, zapis atomowy, tylko `*.pdf` i `faktury.json`).
+  Przetestowany lokalnie (traversal, glob, urwany przesył). Klucz leży poza repo stacków.
+  Obraz mpwik ma `ssh`, nie ma `rsync`.
+- **(c) Tauron:** źródłem prawdy jest lista dokumentów eBOK (`GetDocuments`: sygnatura, data wystawienia,
+  brutto, termin, status), nie `invoices.json` (rekordy miesięczne, kilka na dokument, bez dat).
+  Brutto z eBOK zawiera część pokrytą depozytem: kwota przelewu = `amount_due_pln` rekordu
+  rozliczeniowego, gdy `amount_due_pln + deposit_used_pln == brutto`; inaczej brutto.
+  Ujemne i zerowe dokumenty: `do_zaplaty = 0`. Część starszych dokumentów nie ma rekordu ani PDF —
+  eksport dociąga PDF z `pdf_url` w czasie synchronizacji.
+
+## Etapy (commity; ROADMAP w `/config/addons/ha-budget-app/docs/ROADMAP_M37.md`, plany etapów `docs/PLAN_M37_E*.md`)
+
+- **E0: sondy, bez kodu.** (a) API eBOK MPWiK: endpoint PDF faktury. Sonda przez `docker compose run`
+  z `mpwik_client`, wypisuje tylko klucze i status, bez tokenów. (b) Advanced SSH: czy wpis
+  `restrict,command="…"` w `authorized_keys` działa, i ścieżka `/share` na hoście. Test robi user,
+  bo dopisuje klucz. (c) Mapowanie pól pv_roi (`invoice_store`, `ebok_payment_state`) na kontrakt,
+  w tym faktury ujemne i korekty. Wynik idzie do ROADMAP. Gdy (a) albo (b) zawiedzie, staję i pytam.
+- **E1: eksport z pv_roi** (`/home/claude/dev/pv_roi_tracker` ↔ `/config/addons/pv_roi_tracker`).
+  Nowy `invoice_feed.py` (wzorzec `ha-lidl-app/.../budget_feed.py:58,91`) wołany po `ebok_sync`
+  (`main.py:822-916`), po uploadzie i usunięciu faktury oraz przy starcie. Kopiuje PDF z `/data/pdfs`.
+  Status bierze z `ebok_payment_state`. Testy na neutralnych danych. **Osobne wydanie pv_roi**
+  (inne repo, checklista `feedback_pv_roi_release_checklist`).
+- **E2: MPWiK, PDF-y i wysyłka** (`/truenas/stacks/mpwik`, skill `stack-deploy`). `mpwik_client`
+  pobiera PDF, `fetch_billing.py` buduje `dane/faktury/faktury.json` i dociąga brakujące PDF-y.
+  Nowy krok `push_faktury` (rsync/scp kluczem z `~/.secrets`/wolumenu stacku) w `run.sh`.
+  Encja `sensor.mpwik_*` zostaje. Klucz w Advanced SSH dopisuje user.
+- **E3: magazyn w Budżecie.** Migracja `032_invoice.sql`: `invoice` (PK źródło+numer, daty, kwota,
+  do_zaplaty, status, okres, pdf, first_seen, updated_at). `invoices.py` ładuje
+  `/share/faktury/*/faktury.json` w `service.py` obok `link_lidl` (`service.py:147`, start
+  `__main__.py:50`). Trasa `GET /faktury/<id>/pdf` z kontrolą ścieżki.
+- **E4: przeglądarka i transakcja.** Ekran „Faktury”: `routes_invoices.py`, wpis w `nav_layout.TABS`,
+  szablon z listą, filtrem źródła i statusu oraz PDF w `<iframe>`/linku. Dopasowanie wzorem
+  `lidl_link.match/choose/unlink`: kwota co do grosza, data w [wystawienie, termin+3 dni], wzorzec
+  dostawcy w opisie, dokładnie jeden kandydat. Tabele `txn_invoice` i `txn_invoice_reject` w tej samej
+  lub następnej migracji. Link „faktura” w `_txn_category.html` obok paragonu.
+- **E5: prognoza.** W `forecast.project` (`forecast.py:291`) nieopłacona i niedopasowana faktura
+  z `do_zaplaty > 0` jest pozycją na `termin_platnosci`. Zastępuje szacunek serii dostawcy w tym okresie.
+  Ujemne faktury i korekty nie wchodzą do prognozy.
+- **E6: dzwonek.** Dostawcy w `inbox.PROVIDERS` (`inbox.py:629`): „Nowa faktura” i „Faktura po terminie”
+  (bez `w_toku`). **Wydanie Budżetu** po E6: `simplify` → `code-review` → `release` → weryfikacja
+  przez Ingress.
+- **E7: wyłączenie starych powiadomień.** Push w `fetch_billing.py:136` (stack), przypomnienia pv_roi
+  (`main.py:374,820`). Najpierw szukam opcji w konfiguracji add-onu, bez niej robię małe wydanie pv_roi.
+
+Wykonawca: etapy E1, E3–E6 mają ≥5 edycji, więc dostają sekcję **Wykonawca** w `PLAN_M37_E*.md`
+(haiku-worker; migracje i pieniądze to „ryzyko”, czyli sonnet-worker), potem verifier. E0, E2 i E7
+robię sam (stack i sondy).
+
+## Rollback
+- pv_roi: poprzednia wersja add-onu. Plik w `/share/faktury/tauron` można usunąć, Budżet go pomija.
+- Stack mpwik: `git` w truenas-config i poprzedni obraz. Klucz usuwa się z authorized_keys.
+- Budżet: poprzednie wydanie. Migracja 032 tylko dodaje tabele (bez down, stare wersje je ignorują).
+
+## Ryzyka
+- Klucz SSH z kontenera do roota HA: wymagane `restrict` + forced command, inaczej stop (E0b).
+- Numery faktur i płatnika nie trafiają do testów ani fixtures (repo publiczne).
+- Płatność spoza księgi: `do_zaplaty = 0` ze źródła oznacza „opłacona poza księgą”.
+
+## Weryfikacja
+- Każdy etap kodu: `pytest` (Budżet z `--basetemp=/dev/shm`), ruff, mypy.
+- E1/E2: na żywo plik i PDF-y w `/share/faktury/<źródło>` (ssh read-only `ls`).
+- Dev Budżetu (`~/budget_dev`): kopia księgi i podstawiony `/share`, dopasowanie do historycznych płatności.
+- Po wydaniu przez Ingress (Playwright): ekran „Faktury” z oboma źródłami i otwierającym się PDF-em,
+  ostatnia płatność MPWiK i Tauronu z fakturą, „Do wypłaty” i dzwonek zgodne ze statusami.

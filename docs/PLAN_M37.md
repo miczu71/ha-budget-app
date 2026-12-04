@@ -1,6 +1,6 @@
 # M37 — Magazyn faktur za media (MPWiK, Tauron, kolejne)
 
-Status: zaplanowane 2026-12-04, wywiad (`grill-me`) i plan etapów przed startem.
+Status: zastąpiony przez `ROADMAP_M37.md` (po wywiadzie 2026-12-04).
 
 ## Cel
 

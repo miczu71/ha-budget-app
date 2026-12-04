@@ -57,7 +57,7 @@ jawne „go” przed następnym).
 | M34 | **Hero „ponad zaplanowane” + kafelek Akcje bez dopisków** — linia `fc.at_payday` w hero Do wypłaty, kafelek Akcje tylko z kwotą | rozmowa 2026-10-28 (`PLAN_M34_akcje_hero.md`); 0.68.0 |
 | M35 | **Poza planem (2026-11-03):** prognoza liczy wpływ z terminem dziś i spóźniony do 7 dni (okno 5 dni po terminie) | 0.72.1 (CHANGELOG); refaktor karencji `fa5ff0a` bez wydania |
 | M36 | **Poza planem (2026-11-04):** karta — „do spłaty” nie liczy autoryzacji bez księgowania (`PLAN_M36_card_unbooked.md`) | 0.73.2 (CHANGELOG) |
-| M37 | **Magazyn faktur za media (MPWiK, Tauron, kolejne)** — faktury spoza add-onu Zakupy: widoczne przy transakcji, nieopłacone w prognozie „Do wypłaty”, karty w dzwonku; E0 kontrakt źródła, E1 magazyn, E2 dopasowanie i ekran, E3 prognoza, E4 dzwonek | zaplanowane 2026-12-04 (`PLAN_M37.md`); wywiad przed startem |
+| M37 | **Magazyn faktur za media (MPWiK, Tauron, kolejne)** — faktury spoza add-onu Zakupy: widoczne przy transakcji, nieopłacone w prognozie „Do wypłaty”, karty w dzwonku; E0 kontrakt źródła, E1 magazyn, E2 dopasowanie i ekran, E3 prognoza, E4 dzwonek | w toku od 2026-12-04 (`ROADMAP_M37.md`) |
 
 Mapowanie starego planu (SPEC §10) na nowy: storage+dedup → M2; sync_service, panel, pakowanie,
 HA publisher (podstawy) → M3; kategoryzacja → M4/M7; `budget_engine` → M5; import CSV → M2;
