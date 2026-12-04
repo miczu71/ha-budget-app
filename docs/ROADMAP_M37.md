@@ -40,7 +40,9 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E5 | zrobione 2026-12-04: `a567bcd`, 1599 passed, ruff i mypy czyste, verifier APPROVE |
 | E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE (`c7ba049`); wydane w 0.78.0 |
 | E6-release | zrobione 2026-12-04: **0.78.0** (`f9b24d7`), CI zielone, 1639 passed, zainstalowane i sprawdzone przez Ingress |
-| E7 | do zrobienia |
+| E7a | Budżet **0.79.0** (`512f601`): karta o nieodświeżanym źródle; 1645 passed; zainstalowane, przez Ingress `/`, `/faktury`, `/inbox` 200, bez karty (źródła świeże) |
+| E7b | pv_roi 0.64.0 (opcja `payment_reminders`): kod gotowy, **niezacommitowany** w `~/dev/pv_roi_tracker`; do wydania |
+| E7c | stack mpwik: usunąć push z `fetch_billing.py`; do zrobienia |
 
 ## Wyniki E0
 
@@ -201,3 +203,15 @@ rozważyć kartę w dzwonku przed E7), wadliwe pola opcjonalne po cichu `NULL` i
 - Niesprawdzone: otwarcie PDF (`target="_blank"`) w aplikacji HA Companion (user na telefonie); atrybut encji
   `invoices_before`.
 - Lokalna gałąź `backup/m37-pre-privacy` (sprzed przepisania commitów): nie pushować; skasować po zamknięciu M37.
+
+## E7 — decyzje i stan (2026-12-04)
+
+- User: w pv_roi wyłączyć tylko przypomnienia o terminie (rozbieżności wpłat i błędy eBOK zostają);
+  przed wyłączeniem karta w dzwonku o martwym źródle. Plan: `PLAN_M37_E7.md`.
+- E7a: simplify bez poprawek, verifier APPROVE, code-review: 1 nit (wycofane źródło zostawia kartę;
+  można ją usunąć z dzwonka, bez zmian). Próba na kopii księgi: karta po 10 dniach dla obu źródeł.
+- E7b: 1696 passed, 23 skipped; code-review bez uwag. Po instalacji ustawić `payment_reminders: false`
+  (restart tylko pv_roi). Starszy błąd, nieruszony: w `run.sh` `.monthly_notify // "true"` zamienia
+  `false` na `true`.
+- pv_roi: startowy eksport odświeża `wygenerowano` ze starych danych (restart maskuje ciszę eBOK;
+  błędy eBOK mają własny push).
