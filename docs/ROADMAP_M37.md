@@ -38,7 +38,8 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
 | E4 | zrobione 2026-12-04: `2dfb156` + poprawka układu na telefonie, 1565 passed, ruff i mypy czyste, verifier APPROVE |
 | E5 | zrobione 2026-12-04: `a567bcd`, 1599 passed, ruff i mypy czyste, verifier APPROVE |
-| E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE (`c7ba049`); wydanie w toku (`6-release`) |
+| E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE (`c7ba049`); wydane w 0.78.0 |
+| E6-release | zrobione 2026-12-04: **0.78.0** (`f9b24d7`), CI zielone, 1639 passed, zainstalowane i sprawdzone przez Ingress |
 | E7 | do zrobienia |
 
 ## Wyniki E0
@@ -190,3 +191,13 @@ Uwagi po poprawkach: faktura znikająca ze źródła nadal może się dopasować
 Nieblokujące, do raportu wydania: stary/zniknięty eksport źródła bez sygnału (`wygenerowano` ignorowane;
 rozważyć kartę w dzwonku przed E7), wadliwe pola opcjonalne po cichu `NULL` i nadpisują bazę, ubogie logi
 (`pdf_path`, pominięte pozycje), błąd importu tylko w logu, brak wyboru faktury przy płatności z podziałem.
+
+## Weryfikacja na żywo 0.78.0 (2026-12-04)
+
+- Ingress, desktop i 390 px: `/`, `/faktury` (z filtrem), Transakcje, dzwonek: 200, bez przewijania w bok i błędów
+  konsoli. Oba źródła na liście, PDF Tauronu i MPWiK: 200 `application/pdf`. Trzy ostatnie płatności obu dostawców
+  mają fakturę z PDF. Brak kart i pozycji w „Do wypłaty” zgodny ze statusami (nic nieopłaconego). Log add-onu:
+  import i dopasowanie bez błędów.
+- Niesprawdzone: otwarcie PDF (`target="_blank"`) w aplikacji HA Companion (user na telefonie); atrybut encji
+  `invoices_before`.
+- Lokalna gałąź `backup/m37-pre-privacy` (sprzed przepisania commitów): nie pushować; skasować po zamknięciu M37.
