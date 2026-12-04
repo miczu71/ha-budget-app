@@ -85,8 +85,8 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
 
 | Etap | Stan |
 |---|---|
-| E0a skrypt Google | kod gotowy 2026-12-04 (stack `faktury-sklepy/apps_script`, test na atrapach OK); czeka na wklejenie i wdrożenie przez usera |
-| E0b próbka | — |
+| E0a skrypt Google | zrobione 2026-12-04: wdrożony przez usera, serwer łączy się z aplikacją |
+| E0b próbka | w toku: liczby z części historii (niżej); backfill idzie co godzinę |
 | E0c pomiar odczytu | — |
 | E1 stack | — |
 | E2 import | — |
@@ -100,3 +100,13 @@ verifier. E0 i E1 (stack, Apps Script) robię sam.
   (`gmail.readonly`) i Dysk tylko dla własnych plików (`drive.file`); pobrane maile pamięta `index.json`.
 - Furtka to `doPost` (token w treści żądania, nie w adresie).
 - Zapytanie obejmuje też „rachunek” i pomija własne maile (`-from:me`).
+
+## Wyniki E0b (częściowe, 2026-12-04)
+
+- Wyszukiwanie: 314 maili z PDF w 24 miesiącach; po drugim przebiegu przetworzone 55 (126 plików, 42 MB).
+  Maile o fakturze bez załącznika: 3.
+- Z 126 plików 70 pochodzi od banków, ubezpieczycieli i dostawców mediów (pominięte po nadawcy, nie pobrane
+  na serwer). Pozostałe 56 (heurystyka `sample.py`, bez weryfikacji ręcznej): 22 faktury, 5 niepewnych,
+  27 nie-faktur, 1 skan bez tekstu, 1 duplikat. NIP tylko w 6 fakturach (dużo zagranicznych).
+- Wniosek: potrzebna lista pomijanych nadawców; część nadawców wysyła fakturę i potwierdzenie osobno
+  (dedup po numerze).
