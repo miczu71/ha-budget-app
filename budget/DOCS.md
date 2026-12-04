@@ -296,6 +296,12 @@ Core — panel nadal tylko przez Ingress.
 2. Wpisz utworzoną encję (np. `calendar.platnosci`) w opcji `calendar_entity` — add-on odświeży
    ją po każdej synchronizacji (sama integracja pobiera kalendarz rzadko).
 
+## Faktury
+
+Ekran „Faktury” czyta pliki `/share/faktury/<źródło>/faktury.json` i leżące obok PDF-y (tylko odczyt), przy starcie
+i po każdej synchronizacji. Faktura łączy się z płatnością po numerze w tytule albo po kwocie i dacie; błędne
+powiązanie można odpiąć przy transakcji. Nieopłacone faktury wchodzą do prognozy „Do wypłaty” i do dzwonka.
+
 ## Prognoza do wypłaty
 
 Podsumowanie (bieżący miesiąc) pokazuje, czy starczy do wypłaty: saldo rachunku PLN (dostępne,

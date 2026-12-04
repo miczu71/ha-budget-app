@@ -35,7 +35,7 @@ dwuwarstwowy cień (`--elev`). Siatka 4 px, padding karty 20 px (16 na telefonie
 - Jeden wypełniony kolor akcji (`--accent`); żadnego drugiego koloru przycisków.
 - Ikony i grafiki zawsze SVG: Lucide (ISC, https://github.com/lucide-icons/lucide) przez iconify.design, osadzane inline
   albo jako maska CSS (`--i-chevron`, `--i-check`). Animacje wyłącznie jako Lottie, lokalnie.
-- Nawigacja: Podsumowanie · Budżet · Wydatki · Cykliczne · Transakcje, dzwonek, menu ⚙ (`<details>`, bez JS): Do przejrzenia ·
+- Nawigacja: Podsumowanie · Budżet · Wydatki · Cykliczne · Faktury · Transakcje, dzwonek, menu ⚙ (`<details>`, bez JS): Do przejrzenia ·
   Reguły · Konta · Import CSV · Bank · Status (ostatni). Aktywna zakładka ma pomarańczowe podkreślenie. Na telefonie pasek
   przewija się poziomo (zanik krawędzi jako wskazówka). Wersja add-onu w stopce strony.
 - Nowe elementy SVG dostają unikalne nazwy klas (stare `.bar` nadpisywało wysokość `rect`).

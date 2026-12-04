@@ -36,9 +36,9 @@ i to, czy ścieżka po resolve zostaje w katalogu źródła (path traversal). Br
 | E1-release | zrobione 2026-12-04: pv_roi **0.63.0** (release v0.63.0, ha-config `a64d451`), zainstalowane i sprawdzone na żywo |
 | E2 MPWiK | zrobione 2026-12-04: klucz w Advanced SSH, PDF-y i faktury.json wysłane na host |
 | E3 magazyn | zrobione 2026-12-04: `deb96e3`, 1513 passed, ruff i mypy czyste, verifier APPROVE |
-| E4 | zrobione 2026-12-04: `36de7fb` + poprawka układu na telefonie, 1565 passed, ruff i mypy czyste, verifier APPROVE |
-| E5 | zrobione 2026-12-04: `de8b1b0`, 1599 passed, ruff i mypy czyste, verifier APPROVE |
-| E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE (`9cb70c3`); wydanie w toku (`6-release`) |
+| E4 | zrobione 2026-12-04: `2dfb156` + poprawka układu na telefonie, 1565 passed, ruff i mypy czyste, verifier APPROVE |
+| E5 | zrobione 2026-12-04: `a567bcd`, 1599 passed, ruff i mypy czyste, verifier APPROVE |
+| E6 | zrobione 2026-12-04: karty faktur w dzwonku, 1606 passed, ruff i mypy czyste, verifier APPROVE (`c7ba049`); wydanie w toku (`6-release`) |
 | E7 | do zrobienia |
 
 ## Wyniki E0
@@ -174,34 +174,19 @@ robię sam (stack i sondy).
 
 ## Wydanie po E6 — stan i przegląd (2026-12-04)
 
-`simplify` zrobiony (`5cafc15`; po nim 111 testów dotkniętych modułów i ruff czyste, pełny pytest
+`simplify` zrobiony (`14212f2`; po nim 111 testów dotkniętych modułów i ruff czyste, pełny pytest
 i mypy do powtórzenia). Przeglądy na `v0.77.2..HEAD` zrobione (code-review high, silent-failure,
-testy, security): nic blokującego w testach i security; code-review ma uwagi „important”. Nic z tego
-jeszcze nie jest poprawione ani przeze mnie zweryfikowane.
+testy, security): nic blokującego w testach i security; code-review miał uwagi „important” (niżej).
 
-Do poprawy przed wydaniem (zgodne z celem, bez zmiany reguł usera):
-1. `ledger._drop_csv_txn`: przenieść `txn_invoice` i `txn_invoice_reject` na następcę (sprawdzić też
-   `txn_lidl` — starsze, tylko zgłosić).
-2. `routes_invoices` `overdue`: ten sam warunek co `invoice_link.unpaid` plus termin przed dziś.
-3. `forecast` skarbonka: faktury zastępujące pokryty termin zerować tylko do salda/celu skarbonki,
-   nadwyżkę odejmować.
-4. `held_bills`: dolna granica wieku terminu (np. `schedule.MATCH_DAYS`).
-5. Faktura zapłacona przed terminem, niezaksięgowana: przy `held` brać wcześniejszą z dat (termin
-   faktury / zastąpiony termin serii), żeby nie odjąć drugi raz.
-6. `replace_estimates`: przy dwóch seriach dostawcy preferować serię jeszcze niezastąpioną.
-7. Faktura nieobecna w poprawnie wczytanym pliku źródła (usunięta w pv_roi): nie liczyć w `unpaid`
-   (historia zostaje; prawdopodobnie nowa migracja = „ryzyko”).
-8. Test: `Service.sync` i start faktycznie importują faktury.
+Poprawione 2026-12-04 (`65d2b00`, `d14e73c`; plan `PLAN_M37_E6R.md`): 1639 passed, ruff i mypy czyste,
+verifier: W1 APPROVE, W2 odrzucona tylko za linię w `test_sessions.py` (zaakceptowana: test migracji tego
+wymaga). Wszystkie 8 pozycji przeglądu; decyzja usera: faktura `czesciowo` z wpłatą mniejszą niż kwota
+zostaje w prognozie i dzwonku. Prywatność (decyzja usera): statystyki z księgi usunięte z docs, niewypchnięte
+commity przepisane; to, co było już publiczne, zostaje tylko w historii.
 
-Pytanie do usera (zmienia regułę „numer łączy przy dowolnej kwocie” w skutkach): faktura `czesciowo`
-połączona z wpłatą częściową znika z prognozy i dzwonka. Rekomendacja: łączyć jak dziś, ale `czesciowo`
-z `due_amount > 0` zostawiać w `unpaid`, gdy płatność jest mniejsza niż kwota faktury.
+Uwagi po poprawkach: faktura znikająca ze źródła nadal może się dopasować do płatności; brak testu
+„częściowo ze skarbonki i zdjęta z salda”; pusta poprawna lista oznacza wszystkie faktury źródła.
 
 Nieblokujące, do raportu wydania: stary/zniknięty eksport źródła bez sygnału (`wygenerowano` ignorowane;
 rozważyć kartę w dzwonku przed E7), wadliwe pola opcjonalne po cichu `NULL` i nadpisują bazę, ubogie logi
 (`pdf_path`, pominięte pozycje), błąd importu tylko w logu, brak wyboru faktury przy płatności z podziałem.
-
-Prywatność (repo PUBLICZNE), **przed pushem zapytać usera**: ROADMAP_M37 i PLAN_M37_E4 mają statystyki
-i kwoty różnic z prawdziwej księgi, część w niewypchniętych commitach. Rekomendacja: usunąć je z docs
-i przepisać tylko niewypchnięte commity (`origin/main..HEAD`) przed pierwszym pushem; sprawdzić, co już
-jest na GitHubie. Numerów faktur w diffie nie ma (sprawdzone przez recenzenta).

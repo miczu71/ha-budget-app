@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.78.0
+
+**Faktury za media (M37).**
+- Nowy ekran „Faktury”: lista faktur z `/share/faktury/<źródło>/faktury.json` (np. Tauron z pv_roi, MPWiK), filtr
+  źródła i statusu, PDF prosto z `/share`.
+- Faktura łączy się z płatnością (numer w tytule przelewu albo kwota w dniach od wystawienia do terminu + 3);
+  przy transakcji jest link „faktura”, można odpiąć albo wybrać inną.
+- „Do wypłaty”: nieopłacona faktura schodzi w terminie i zastępuje szacunek płatności cyklicznej dostawcy.
+  Częściowo opłacona zostaje z kwotą „do zapłaty”.
+- Dzwonek: „Nowa faktura” i „Faktura po terminie”.
+- Encja prognozy ma nowy atrybut `invoices_before` (suma faktur przed wypłatą).
+- Faktura usunięta w źródle zostaje w historii, ale nie liczy się jako do zapłaty.
+- Migracje bazy 032–034 (tylko dodają tabele i kolumnę).
+
 ## 0.77.2
 
 **Płatności kwartalne i roczne na przełomie miesiąca.**
