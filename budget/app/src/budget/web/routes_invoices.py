@@ -79,8 +79,9 @@ def router(panel: Panel) -> APIRouter:
                 ]
             )
             if matches_all(fold(text), words):
-                names = [fold(it["name"]) for it in row["items"]]
-                row["items_open"] = any(w in n for n in names for w in words)
+                row["items_open"] = bool(words) and any(
+                    w in fold(it["name"]) for it in row["items"] for w in words
+                )
                 rows.append(row)
         return panel.render(
             request,

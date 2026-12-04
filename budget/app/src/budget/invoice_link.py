@@ -136,23 +136,11 @@ def _payment(
     )
 
 
-def _expense(conn: sqlite3.Connection, txn_id: int) -> _Payment | None:
-    """Niepołączony wydatek `txn_id`, bez względu na to, kogo wskazuje."""
-    row = conn.execute(
-        "SELECT id, coalesce(tx_date, booking_date), amount, description, counterparty_name "
-        f"FROM txn WHERE {ledger.EXPENSE_WHERE} "
-        "AND id NOT IN (SELECT txn_id FROM txn_invoice) AND id = ?",
-        (txn_id,),
-    ).fetchone()
-    return _payment(*row) if row else None
-
-
-def _payments(conn: sqlite3.Connection, source: str, txn_id: int | None = None) -> list[_Payment]:
-    """Niepołączone płatności dostawcy (wszystkie albo tylko `txn_id`)."""
+def _unlinked(conn: sqlite3.Connection, where: str, txn_id: int | None = None) -> list[_Payment]:
+    """Wolne wydatki spełniające `where` (stała z `ledger`): wszystkie albo tylko `txn_id`."""
     sql = (
         "SELECT id, coalesce(tx_date, booking_date), amount, description, counterparty_name "
-        f"FROM txn WHERE {ledger.expense_where(VENDORS[source].patterns)} "
-        "AND id NOT IN (SELECT txn_id FROM txn_invoice)"
+        f"FROM txn WHERE {where} AND id NOT IN (SELECT txn_id FROM txn_invoice)"
     )
     args: tuple[int, ...] = ()
     if txn_id is not None:
@@ -221,7 +209,10 @@ def _candidates(
     conn: sqlite3.Connection, free: list[Choice], txn_id: int | None = None
 ) -> dict[int, list[_Payment]]:
     """Faktura → niepołączone płatności jej dostawcy albo sprzedawcy."""
-    media = {s: _payments(conn, s, txn_id) for s in {i.source for i in free} if s in VENDORS}
+    media = {
+        s: _unlinked(conn, ledger.expense_where(VENDORS[s].patterns), txn_id)
+        for s in {i.source for i in free} & VENDORS.keys()
+    }
     mail = _seller_payments(conn, [i for i in free if i.source == MAIL], txn_id)
     return {i.id: media[i.source] for i in free if i.source in media} | mail
 
@@ -301,22 +292,17 @@ def vendor_series(snap: Snapshot) -> dict[int, str]:
     return out
 
 
-def _number_re(number: str) -> re.Pattern[str] | None:
+def _number_re(source: str, number: str) -> re.Pattern[str] | None:
     """Numer w tytule: te same grupy znaków, dowolne separatory (bank zmienia `/` na `-`);
-    przed i po całości nie stoi litera ani cyfra."""
+    przed i po całości nie stoi litera ani cyfra. Poczta bez końcowego dopisku w nawiasie
+    (powtórzony numer u innego sprzedawcy)."""
+    if source == MAIL:
+        number = re.sub(r"\s\((?:[^()]|\([^()]*\))*\)\s*$", "", number)
     groups = re.findall(r"[^\W_]+", number)
     if sum(map(len, groups)) < MIN_NUMBER:
         return None
     body = r"[\W_]*".join(map(re.escape, groups))
     return re.compile(rf"(?<![^\W_]){body}(?![^\W_])", re.IGNORECASE)
-
-
-def _title_re(source: str, number: str) -> re.Pattern[str] | None:
-    """`_number_re` dla numeru, jakiego szukać w tytułach: poczta bez końcowego dopisku w nawiasie
-    (powtórzony numer u innego sprzedawcy)."""
-    if source == MAIL:
-        number = re.sub(r"\s\((?:[^()]|\([^()]*\))*\)\s*$", "", number)
-    return _number_re(number)
 
 
 def _names(pattern: re.Pattern[str] | None, payment: _Payment) -> bool:
@@ -365,7 +351,7 @@ def match(conn: sqlite3.Connection) -> MatchResult:
     rejected = _rejected(conn)
     by_number: dict[int, list[int]] = {}
     for i in free:
-        pattern = _title_re(i.source, i.number)
+        pattern = _number_re(i.source, i.number)
         by_number[i.id] = [
             p.id for p in payments[i.id] if _names(pattern, p) and (p.id, i.id) not in rejected
         ]
@@ -375,7 +361,7 @@ def match(conn: sqlite3.Connection) -> MatchResult:
     # płatność z numerem którejkolwiek faktury dostawcy nie łączy się po samej kwocie
     numbers = {
         source: [
-            _title_re(source, str(n))
+            _number_re(source, str(n))
             for (n,) in conn.execute("SELECT number FROM invoice WHERE source = ?", (source,))
         ]
         for source in {i.source for i in free}
@@ -421,9 +407,10 @@ def choices(conn: sqlite3.Connection, txn_id: int) -> list[Choice]:
     """Wolne faktury do tego (niepołączonego) wydatku, bez odrzuconych. Najpierw te, których
     dostawcę albo sprzedawcę płatność wskazuje (numer albo kwota w oknie); potem faktury z poczty
     pasujące samą kwotą w oknie (np. płatność przez pośrednika)."""
-    expense = _expense(conn, txn_id)
-    if expense is None:
+    found = _unlinked(conn, ledger.EXPENSE_WHERE, txn_id)
+    if not found:
         return []
+    expense = found[0]
     free = _free(conn, manual=True)
     payments = _candidates(conn, free, txn_id)
     rejected = _rejected(conn)
@@ -432,7 +419,7 @@ def choices(conn: sqlite3.Connection, txn_id: int) -> list[Choice]:
     for i in free:
         if (txn_id, i.id) in rejected:
             continue
-        pattern = _title_re(i.source, i.number)
+        pattern = _number_re(i.source, i.number)
         if any(_names(pattern, p) or _amount_fits(i, p) for p in payments[i.id]):
             named.append(i)
         elif i.source == MAIL and _amount_fits(i, expense):

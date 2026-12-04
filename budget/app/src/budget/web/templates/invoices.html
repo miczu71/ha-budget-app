@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import live_search_attrs, search_input %}
+{% from "_macros.html" import live_search_attrs, search_input, search_count %}
 {% block content %}
 <h1>Faktury</h1>
 
@@ -23,7 +23,11 @@
 
 <section class="card" id="inv-results">
   {% if rows %}
-  <p class="search-count small muted">{% if f.q %}{{ rows | length }} z {{ total }} · <a class="tap" href="{{ base }}/faktury">wyczyść</a>{% else %}{{ rows | length }} {{ rows | length | plural("faktura", "faktury", "faktur") }}{% if f.source or f.status %} · <a class="tap" href="{{ base }}/faktury">wyczyść filtry</a>{% endif %}{% endif %}</p>
+  {% if f.q %}
+  {{ search_count(rows | length, total, f.q, base ~ "/faktury") }}
+  {% else %}
+  <p class="search-count small muted">{{ rows | length }} {{ rows | length | plural("faktura", "faktury", "faktur") }}{% if f.source or f.status %} · <a class="tap" href="{{ base }}/faktury">wyczyść filtry</a>{% endif %}</p>
+  {% endif %}
   <div class="table-wrap"><table class="inv">
     <thead><tr><th>Dostawca</th><th>Numer</th><th>Wystawiona</th><th>Termin</th><th class="num">Kwota</th><th>Status</th><th>Płatność</th><th>Pozycje</th><th>Plik</th></tr></thead>
     <tbody>

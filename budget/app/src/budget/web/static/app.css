@@ -1097,7 +1097,6 @@ form.lidl-map select { width: 100%; }
 table.inv td { vertical-align: baseline; }
 table.inv td.inv-number { overflow-wrap: anywhere; }
 table.inv td.inv-items { max-width: 22rem; overflow-wrap: anywhere; }
-table.inv td.inv-items li { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   table.inv, table.inv tbody { display: block; }
   table.inv thead { display: none; }
