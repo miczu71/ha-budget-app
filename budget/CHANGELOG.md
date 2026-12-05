@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.82.1
+
+- Ikona w pasku bocznym HA: `fav:wallet` zamiast `mdi:wallet`. Wymaga własnego zestawu ikon `fav:` w Home Assistant; bez niego pozycja menu nie ma ikony.
+
 ## 0.82.0
 
 **Automat łączy więcej faktur.** Zawsze tylko para jednoznaczna po obu stronach; „to nie ta faktura” odłącza.
