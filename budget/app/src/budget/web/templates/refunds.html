@@ -10,13 +10,15 @@
 <section class="card">
   <h2>Oczekiwane</h2>
   {% if open %}
-  <ul>
+  <ul class="series-list">
     {% for r in open %}
-    <li>
-      <strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }} · termin {{ r.due_on.isoformat() | pldate }}
-      {% if r.due_on < today %}<span class="neg">po terminie</span>{% endif %}
-      <form class="inline" method="post" action="{{ base }}/faktury/zwroty/{{ r.id }}/close">
-        <button class="tap secondary">Zamknij</button>
+    <li class="series-item m40-row">
+      <div>
+        <p class="m40-title">{{ r.seller or "bez nazwy" }} · {{ r.amount | money(r.currency) }}</p>
+        <p class="small muted">termin {{ r.due_on.isoformat() | pldate }}{% if r.due_on < today %} · <span class="neg">po terminie</span>{% endif %}</p>
+      </div>
+      <form method="post" action="{{ base }}/faktury/zwroty/{{ r.id }}/close">
+        <button type="submit" class="tap secondary" aria-label="Zamknij: {{ r.seller or 'bez nazwy' }}">Zamknij</button>
       </form>
     </li>
     {% endfor %}
@@ -29,9 +31,9 @@
 <section class="card">
   <h2>Dopasowane</h2>
   {% if matched %}
-  <ul>
+  <ul class="series-list">
     {% for r in matched %}
-    <li>
+    <li class="series-item">
       <strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }}
       {% if inflow_days.get(r.matched_txn_id) %}· <a class="tap" href="{{ base }}/transactions?date_from={{ inflow_days[r.matched_txn_id] }}&amp;date_to={{ inflow_days[r.matched_txn_id] }}">wpływ {{ inflow_days[r.matched_txn_id] | pldate }}</a>{% endif %}
     </li>
@@ -45,9 +47,9 @@
 <section class="card">
   <h2>Zamknięte</h2>
   {% if closed %}
-  <ul>
+  <ul class="series-list">
     {% for r in closed %}
-    <li><strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }} · termin {{ r.due_on.isoformat() | pldate }}</li>
+    <li class="series-item"><strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }} · termin {{ r.due_on.isoformat() | pldate }}</li>
     {% endfor %}
   </ul>
   {% else %}

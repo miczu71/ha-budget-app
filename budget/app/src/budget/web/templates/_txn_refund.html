@@ -4,11 +4,11 @@
 <a class="small tap" href="{{ base }}/faktury/zwroty">czekam na zwrot {{ open.amount | money(open.currency) }} do {{ open.due_on.isoformat() | pldate }}</a>
 {% else %}
 <details class="refund-pick"{% if error %} open{% endif %}>
-  <summary class="small tap">zwracam</summary>
-  <form method="post" action="{{ base }}/transactions/{{ t.id }}/refund" hx-post="{{ base }}/transactions/{{ t.id }}/refund" hx-target="closest .refund-pick" hx-swap="outerHTML">
-    <label class="small">kwota <input name="amount" value="{{ t.amount[1:] | replace('.', ',') }}" inputmode="decimal"></label>
-    <label class="small">termin <input type="date" name="due_on" value="{{ refund_due }}"></label>
-    <button class="tap">Oczekuj zwrotu</button>
+  <summary class="small">zwracam</summary>
+  <form class="inline" method="post" action="{{ base }}/transactions/{{ t.id }}/refund" hx-post="{{ base }}/transactions/{{ t.id }}/refund" hx-target="closest .refund-pick" hx-swap="outerHTML">
+    <label>kwota<input name="amount" value="{{ t.amount[1:] | replace('.', ',') }}" inputmode="decimal"></label>
+    <label>termin<input type="date" name="due_on" value="{{ refund_due }}"></label>
+    <button type="submit" class="tap">Oczekuj zwrotu</button>
     {% if error %}<span class="small neg">{{ error }}</span>{% endif %}
   </form>
 </details>

@@ -1117,3 +1117,17 @@ table.inv td.inv-items { max-width: 22rem; overflow-wrap: anywhere; }
   table.inv .inv-items { grid-area: 6 / 1 / auto / span 2; }
   table.inv td.inv-items:empty { display: none; }
 }
+
+/* M40: gwarancje i zwroty */
+.m40-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.series-item .m40-title + p { margin: 2px 0 6px; }
+.m40-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.m40-actions form { margin: 0; }
+.m40-actions input[type="number"] { width: 6.5em; min-height: var(--tap); }
+.m40-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.m40-row form { margin: 0; flex: none; }
+.refund-pick > summary, .series-item .offer-more > summary { min-height: var(--tap); display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.refund-pick > summary::before, .series-item .offer-more > summary::before { content: ""; border: 4px solid transparent; border-left-color: currentColor; }
+.refund-pick[open] { flex-basis: 100%; }
+.refund-pick[open] > summary::before, .series-item .offer-more[open] > summary::before { transform: rotate(90deg) translate(2px, 2px); }
+.refund-pick input { width: 9.5em; min-height: var(--tap); }

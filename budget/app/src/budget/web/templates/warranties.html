@@ -7,18 +7,20 @@
   <h2>Do potwierdzenia</h2>
   {% set proposed = rows | selectattr("status", "equalto", "proposed") | list %}
   {% if proposed %}
-  <ul>
+  <ul class="series-list">
     {% for w in proposed %}
-    <li>
-      <strong>{{ w.item }}</strong> · {{ w.amount | money("PLN") }} · zakup {{ (w.bought_on.isoformat() if w.bought_on) | pldate }}
-      {% if w.has_pdf %}· <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}
-      <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/accept">
-        <label class="small">miesięcy <input type="number" name="months" value="24" min="1"></label>
-        <button class="tap">Dodaj</button>
-      </form>
-      <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/reject">
-        <button class="tap secondary">Odrzuć</button>
-      </form>
+    <li class="series-item">
+      <p class="m40-title">{{ w.item }}</p>
+      <p class="small muted">{{ w.amount | money("PLN") }} · zakup {{ (w.bought_on.isoformat() if w.bought_on) | pldate }}{% if w.has_pdf %} · <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}</p>
+      <div class="m40-actions">
+        <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/accept">
+          <label>miesięcy<input type="number" name="months" value="24" min="1" max="240" required></label>
+          <button type="submit" class="tap">Dodaj</button>
+        </form>
+        <form method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/reject">
+          <button type="submit" class="tap secondary">Odrzuć</button>
+        </form>
+      </div>
     </li>
     {% endfor %}
   </ul>
@@ -31,21 +33,23 @@
   <h2>Aktywne</h2>
   {% set active = rows | selectattr("status", "equalto", "active") | list %}
   {% if active %}
-  <ul>
+  <ul class="series-list">
     {% for w in active %}
-    <li>
-      <strong>{{ w.item }}</strong> · do {{ (w.ends_on.isoformat() if w.ends_on) | pldate }}
-      {% if w.has_pdf %}· <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}
-      <details>
-        <summary class="small tap">zmień okres</summary>
-        <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/accept">
-          <label class="small">miesięcy <input type="number" name="months" value="{{ w.months }}" min="1"></label>
-          <button class="tap">Zapisz</button>
-        </form>
+    <li class="series-item">
+      <p class="m40-title">{{ w.item }}</p>
+      <p class="small muted">do {{ (w.ends_on.isoformat() if w.ends_on) | pldate }} · {{ w.amount | money("PLN") }}{% if w.has_pdf %} · <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}</p>
+      <details class="offer-more">
+        <summary>zmień albo usuń</summary>
+        <div class="m40-actions">
+          <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/accept">
+            <label>miesięcy<input type="number" name="months" value="{{ w.months }}" min="1" max="240" required></label>
+            <button type="submit" class="tap">Zapisz</button>
+          </form>
+          <form method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/reject" hx-confirm="Usunąć gwarancję? Ta pozycja nie zostanie zaproponowana ponownie.">
+            <button type="submit" class="tap secondary">Usuń</button>
+          </form>
+        </div>
       </details>
-      <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/reject">
-        <button class="tap secondary">Usuń</button>
-      </form>
     </li>
     {% endfor %}
   </ul>
