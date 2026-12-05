@@ -1,0 +1,67 @@
+# M39 — Dzwonek po synchronizacji (alerty, odnowienia, opłaty bankowe)
+
+Wywiad 2026-12-05. Kolejne milestone'y z tej samej rundy propozycji (osobny wywiad przed każdym):
+**M40** gwarancje i zwroty (na fakturach M38), **M41** roczny koszt domu (media M37, prąd, kredyt M9,
+ubezpieczenie; rocznie i na m²).
+
+## Ustalenia z wywiadu
+
+| Temat | Decyzja |
+|---|---|
+| Alerty | nietypowo duży wydatek, podwójne obciążenie, nowa opłata bankowa |
+| Próg „dużego” | z historii sprzedawcy/kategorii, nie niżej niż kwota minimalna ustawiana w panelu |
+| Kanał | wszystko w dzwonku; push tylko przy dużym wydatku i podwójnym obciążeniu |
+| Odbiorca pusha | nowa opcja add-onu `alert_notify_service` (jedna osoba), osobna od `notify_service` |
+| Odnowienia | każda aktywna roczna seria wydatkowa, karta 30 dni przed terminem, kwota ostatnia + r/r |
+| Opłaty | sekcja w Wydatkach: ten rok vs poprzedni + lista; bez kafelka |
+| Wydanie | jedno, po wszystkich etapach |
+
+## Domyślne rozstrzygnięcia (do weta)
+
+- Alerty liczą się tylko dla transakcji z datą od włączenia M39 (bez zalewu z historii).
+- Karta alertu żyje 14 dni; usunięcie z dzwonka jest trwałe (istniejące `inbox.delete`).
+- Push jest jednorazowy na transakcję (bez ponawiania co 24 h jak w `Notifier`); lista wysłanych w `kv`.
+- Podwójne obciążenie: ten sam sprzedawca i kwota w krótkim oknie; okno i kwota minimalna z pomiaru E0.
+  Pomijane: transakcje pasujące do potwierdzonej serii, transport/parkingi itp. wg wyniku E0.
+- Nowy sprzedawca z zagranicy: poza zakresem.
+- Bez migracji bazy (stan w `kv`); kwota minimalna: pole w panelu.
+
+## Etapy
+
+### E0 — pomiar progów (bez kodu produkcyjnego)
+Skrypt w scratchpadzie na kopii danych dev (tylko liczby na wyjściu, nic do repo poza podsumowaniem):
+ile kart na miesiąc dałby każdy wariant progu (p95 / mediana×k, kwoty minimalne) i okna podwójnego
+obciążenia (0 / 1 / 2 dni); czy przewalutowanie występuje jako osobna transakcja `Kind.FEE`.
+Skill `pomiar`. DONE: tabela wariantów w `docs/POMIAR_M39.md` (bez kwot i nazw), wybrany wariant
+≤ ~4 karty „dużego”/podwójnego na miesiąc.
+
+### E1 — wykrywanie i karty w dzwonku
+Nowy moduł `budget/alerts.py` (czyste funkcje na `Snapshot`): duży wydatek, podwójne obciążenie,
+nowa opłata; dostawcy w `inbox.PROVIDERS` (tytuł karty zawiera datę i sprzedawcę → osobny klucz);
+pole kwoty minimalnej w panelu (`kv`). Testy: `tests/test_alerts.py`. TDD.
+
+### E2 — push
+`config.yaml`, `settings.py`, `run.sh`/`translations`: `alert_notify_service` (walidacja `_NOTIFY_RE`);
+wysyłka w `service.refresh` po `notifier.process`, przez `ha.notify`, błąd nie zatrzymuje synchronizacji.
+Testy: jednorazowość, brak opcji = brak pusha, błąd HA = ponowienie przy następnym odświeżeniu.
+
+### E3 — przed odnowieniem
+Dostawca w `inbox`: aktywne serie `cadence == "Y"`, wydatkowe; termin z `recurring.schedule.due_date`;
+karta od 30 dni przed terminem, link `/recurring`, bez pusha. r/r tylko przy ≥2 płatnościach.
+
+### E4 — opłaty w Wydatkach
+Sekcja w `templates/spending.html` + `routes_spending.py`: suma `Kind.FEE` w roku vs ten sam okres
+poprzedniego roku, lista pozycji (zwijana). UI: skill `impeccable`, zrzuty 390 px i desktop.
+
+### E5 — wydanie
+`simplify` → `code-review` (+ silent-failure-hunter, pr-test-analyzer, security) → `release` →
+ustawienie `alert_notify_service` w opcjach add-onu → weryfikacja na żywo przez Ingress.
+
+Przed E1 i dalej: `docs/PLAN_M39_E<n>.md` z sekcją **Wykonawca**.
+
+## Weryfikacja
+`uv run pytest` w `budget/app` (`--basetemp=/dev/shm/...`, plikami przy braku miejsca), ruff, mypy.
+
+## Rollback
+Brak migracji: instalacja poprzedniej wersji / backup add-onu robiony przy aktualizacji. Wyłączenie
+pusha: pusta `alert_notify_service`.
