@@ -59,9 +59,13 @@ Zrobione (`PLAN_M39_E3.md`): `inbox.renewals`; ręczny termin liczony także po 
 historii (poprawka po REJECT verifiera); r/r względem płatności sprzed ≥270 dni. 1956 testów plikami,
 ruff, mypy; na kopii księgi: 3 aktywne roczne serie wydatkowe, dziś 0 kart, 3 w ciągu 12 mies.
 
-### E4 — opłaty w Wydatkach
+### E4 — opłaty w Wydatkach ✅ 2026-12-05
 Sekcja w `templates/spending.html` + `routes_spending.py`: suma `Kind.FEE` w roku vs ten sam okres
 poprzedniego roku, lista pozycji (zwijana). UI: skill `impeccable`, zrzuty 390 px i desktop.
+Zrobione (`PLAN_M39_E4.md`): `spending.fees`, karta „Opłaty bankowe” na dole Wydatków (rok oglądanego
+miesiąca do dziś). Po zrzutach: opłaty 0,00 zł pomijane, bez różnicy r/r przy niepełnej historii
+poprzedniego roku, `tabular-nums` na liście. 1971 testów plikami, ruff, mypy; zrzuty 390/1280 bez błędów
+konsoli i przewijania w poziomie.
 
 ### E5 — wydanie
 `simplify` → `code-review` (+ silent-failure-hunter, pr-test-analyzer, security) → `release` →
