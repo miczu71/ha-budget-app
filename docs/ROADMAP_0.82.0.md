@@ -59,9 +59,12 @@ Kilka faktur na jedną płatność. Łączenie Taurona „przy dowolnej kwocie�
   dwie faktury na tę samą kwotę); jedną dołoży pv_roi.
 - pv_roi na kopii prawdziwych danych: zmieniają się 2 kwoty z 82, obie zgodne z płatnością.
 
-## Następny krok: 1-release
-simplify → code-review (+ silent-failure-hunter, pr-test-analyzer, security) na `835b69e..HEAD` (Budżet) i
-`1ed3d7b..HEAD` (`~/dev/pv_roi_tracker`) → release obu → weryfikacja na żywo → zamknięcie roadmapy.
-Do rozważenia w review: start add-onu dopasowuje na zapisanych kursach (`__main__.py`); waluta spoza tabeli A
-odpytuje NBP co synchronizację; nazwa testu `test_mail_number_needs_seller_payment`.
-Po wydaniu pv_roi: eksport faktur, potem sprawdzić w Budżecie, że Tauron 02.2026 ma kwotę z blankietu.
+## Wydanie — ZAMKNIĘTE 2026-12-05
+- Po simplify i przeglądach (bez uwag blokujących): opłata tylko dla P4 po słowie w nazwie, pośrednik jako całe słowo,
+  odrzucona faktura nie blokuje przebiegu pośrednika, kursy faktur najwyżej 5 lat wstecz i logi, w pv_roi więcej niż
+  jeden blankiet zostawia brutto. Kopia bazy: nadal 25 par, 0 błędnych. Testy: Budżet 1899, pv_roi 1713.
+- Budżet 0.82.0 i pv_roi 0.64.1 wydane i zainstalowane. Na żywo: start Budżetu dodał 33 pary automatyczne
+  (31 na świeżo zaimportowanych fakturach), sprawdzone kwoty, kursy i opłaty. Panel przez Ingress: wersja, karty
+  z fakturą w EUR, telefon 390 px, konsola bez błędów.
+- pv_roi: 2 kwoty z blankietu. Symulacja importu na kopii bazy: obie zgodne z płatnością (różnica = stała opłata),
+  obie już połączone. Budżet wczyta je przy synchronizacji 06:30.
