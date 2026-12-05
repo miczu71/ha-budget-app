@@ -28,7 +28,7 @@ def router(panel: Panel) -> APIRouter:
     async def inbox_alert_min(
         request: Request, value: int = Form(..., ge=1, le=alerts.MAX_MIN)
     ) -> Response:
-        alerts.set_min_amount(panel.conn, value)
+        panel.service.set_alert_min(value)
         panel.service.refresh_soon()
         return panel.redirect(request, "/inbox")
 

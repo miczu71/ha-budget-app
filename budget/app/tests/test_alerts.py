@@ -349,15 +349,16 @@ NOW = datetime(2026, 10, 20, 8, 0, tzinfo=ZoneInfo("Europe/Warsaw"))
 class FakeHA:
     available = True
 
-    def __init__(self, fail_first: int = 0) -> None:
+    def __init__(self, fail_first: int = 0, status: int | None = 400) -> None:
         self.sent: list[tuple[str, str, str, Any]] = []
         self.fail_first = fail_first  # tyle pierwszych wysyłek rzuca HAError
+        self.status = status
 
     async def notify(self, service: str, title: str, message: str, data: Any = None) -> None:
         await asyncio.sleep(0)  # oddaje sterowanie: wyścig dwóch odświeżeń
         if self.fail_first > 0:
             self.fail_first -= 1
-            raise HAError("chwilowo niedostępne")
+            raise HAError("chwilowo niedostępne", self.status)
         self.sent.append((service, title, message, data))
 
 
@@ -513,3 +514,129 @@ async def test_refresh_pushes_and_survives_error(
 
     monkeypatch.setattr(service, "push_alerts", boom)
     await service.refresh()  # nie rzuca
+
+
+def _two_large(service: Service, monkeypatch: pytest.MonkeyPatch, ha: FakeHA) -> None:
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-18", "Sklep A")
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep B")
+
+
+def _error_cards(service: Service) -> list[inbox.Item]:
+    return [i for i in service.inbox_all() if i.kind == "alerts_push"]
+
+
+async def test_connection_error_stops_batch_and_shows_card(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA(fail_first=1, status=None)
+    _two_large(service, monkeypatch, ha)
+    await service.push_alerts()
+    assert ha.sent == []
+    (card,) = _error_cards(service)
+    assert card.severity == "error" and "notify.osoba" in card.detail
+    await service.push_alerts()
+    assert len(ha.sent) == 2
+    assert _error_cards(service) == []
+
+
+async def test_read_timeout_is_not_resent(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class SlowHA(FakeHA):
+        async def notify(self, service: str, title: str, message: str, data: Any = None) -> None:
+            await super().notify(service, title, message, data)
+            if len(self.sent) == 1:
+                raise HAError("POST: ReadTimeout") from httpx.ReadTimeout("t")
+
+    ha = SlowHA()
+    _two_large(service, monkeypatch, ha)
+    await service.push_alerts()
+    await service.push_alerts()
+    assert len(ha.sent) == 2
+    assert len({s[1] for s in ha.sent}) == 2
+
+
+async def test_deleted_card_is_not_pushed(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    (card,) = [i for i in service.inbox_all() if i.key.startswith("alert_large")]
+    inbox.delete(service.conn, card.key)
+    await service.push_alerts()
+    assert ha.sent == []
+
+
+async def test_lowering_minimum_does_not_push_older(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-100.00", "2026-10-18", "Sklep A")
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep B")
+    service.set_alert_min(50)
+    await service.push_alerts()
+    assert [s[1].split(",")[0] for s in ha.sent] == ["Duży wydatek: Sklep B"]
+
+
+def test_own_piggy_and_savings_transfers_are_skipped(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _txn(conn, "-900.00", "2026-10-18", "Skarbonka Testowa")
+    second = _txn(conn, "-901.00", "2026-10-19", "Oszczednosci Testowe")
+    monkeypatch.setattr(Snapshot, "piggy_ids", lambda self: {first})
+    monkeypatch.setattr(Snapshot, "savings_ids", lambda self: {second})
+
+    assert _find(conn) == []
+
+
+def test_p95_of_distinct_amounts(conn: sqlite3.Connection) -> None:
+    _history(conn, [f"-{600 + i}.00" for i in range(21)])  # p95 = 619
+    _txn(conn, "-619.00", "2026-10-10")
+    _txn(conn, "-619.50", "2026-10-11")
+
+    (alert,) = _find(conn)
+
+    assert (alert.txn.amount, alert.usual) == (Decimal("-619.50"), Decimal("619.00"))
+
+
+def test_same_day_and_later_payments_are_not_baseline(conn: sqlite3.Connection) -> None:
+    _history(conn, ["-500.00"] * 5)
+    _txn(conn, "-700.00", "2026-10-10")
+    _txn(conn, "-800.00", "2026-10-10")
+    _txn(conn, "-5000.00", "2026-10-12")
+
+    usual = {a.txn.amount: a.usual for a in _find(conn) if a.kind == "large"}
+
+    assert usual[Decimal("-700.00")] == usual[Decimal("-800.00")] == Decimal("500.00")
+
+
+def test_merchant_base_wins_over_category(conn: sqlite3.Connection) -> None:
+    cat = sid(conn, "prezenty")
+    for i in range(10):
+        _txn(conn, "-2000.00", f"2026-02-{i + 1:02}", f"Sklep {i}", category_id=cat)
+    _history(conn, ["-500.00"] * 5)
+    _txn(conn, "-600.00", "2026-10-10", category_id=cat)
+
+    (alert,) = _find(conn)
+
+    assert alert.usual == Decimal("500.00")
+
+
+@pytest.mark.parametrize("kind", ["card_repayment", "interest"])
+def test_excluded_kinds(conn: sqlite3.Connection, kind: str) -> None:
+    _txn(conn, "-900.00", "2026-10-10", kind=kind)
+
+    assert _find(conn) == []
+
+
+def test_double_with_earlier_charge_before_window(conn: sqlite3.Connection) -> None:
+    _txn(conn, "-30.00", "2026-10-06")  # przed oknem 14 dni
+    later = _txn(conn, "-30.00", "2026-10-07")
+
+    assert [(a.kind, a.txn.id) for a in _find(conn)] == [("double", later)]

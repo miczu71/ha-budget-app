@@ -247,3 +247,11 @@ def test_card_visible_in_items(conn: sqlite3.Connection) -> None:
     found = inbox.items(Snapshot(conn), NOW, inbox.BalanceMemo())
 
     assert [i.kind for i in found if i.kind.startswith("renewal:")] == [f"renewal:{sid}"]
+
+
+def test_payment_two_years_back_is_not_yoy(conn: sqlite3.Connection) -> None:
+    _series(conn, [("2023-12-20", "-500.00"), ("2025-12-20", "-600.00")])
+
+    (card,) = _cards(conn)
+
+    assert "r/r" not in card.detail

@@ -208,12 +208,13 @@ def series_changes(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) ->
 
 
 RENEWAL_DAYS = 30  # karta „Przed odnowieniem” od tylu dni przed terminem rocznej płatności (M39 E3)
-RENEWAL_YOY_DAYS = 270  # wcześniejsza płatność co najmniej tyle dni przed ostatnią daje zmianę r/r
+RENEWAL_YOY_DAYS = (270, 460)  # odstęp od ostatniej płatności, przy którym zmiana jest „r/r”
 
 
 def _yoy(paid: list[series.Candidate], last: series.Candidate) -> str:
     """Zmiana kwoty `last` wobec płatności sprzed roku; pusta bez takiej płatności."""
-    earlier = [t for t in paid if t.amount and (last.day - t.day).days >= RENEWAL_YOY_DAYS]
+    low, high = RENEWAL_YOY_DAYS
+    earlier = [t for t in paid if t.amount and low <= (last.day - t.day).days <= high]
     if not earlier:
         return ""
     before = abs(max(earlier, key=lambda t: t.day).amount)
@@ -754,6 +755,14 @@ def spend_alerts(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> l
     return [alert_item(a, minimum) for a in alerts.find(ctx.snap, ctx.today)]
 
 
+def alert_push_error(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    target = db.kv_get(conn, alerts.PUSH_ERROR_KEY)
+    if not target:
+        return []
+    detail = f"Wysyłka do {target} nieudana — sprawdź opcję alert_notify_service i log add-onu."
+    return [Item("alerts_push", "Push o wydatkach nie wychodzi", 1, "/inbox", "error", detail)]
+
+
 Provider = Callable[[sqlite3.Connection, Context, BalanceMemo], list[Item]]
 PROVIDERS: tuple[Provider, ...] = (
     operational,
@@ -767,6 +776,7 @@ PROVIDERS: tuple[Provider, ...] = (
     invoice_cards,
     invoice_stale,
     spend_alerts,
+    alert_push_error,
     forecast_low,
     piggy_transfer,
     savings_promo,

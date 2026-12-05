@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -315,38 +316,73 @@ class Service:
         url += path or ""
         return {"clickAction": url, "url": url}
 
-    async def push_alerts(self) -> None:
-        """Push o dużym wydatku i podwójnym obciążeniu (M39 E2): raz na transakcję.
+    def _push_candidates(self, today: date) -> dict[int, alerts.Alert]:
+        # `find` zwraca „double” po „large”, więc przy obu wygrywa podwójne obciążenie
+        return {
+            a.txn.id: a for a in alerts.find(self.snapshot, today) if a.kind in ("large", "double")
+        }
 
-        Ponowienie tylko po nieudanej wysyłce (`HAError`); reszta alertów idzie dalej.
+    def _pushed(self) -> dict[str, str]:
+        return db.kv_get(self.conn, PUSHED_KEY) or {}
+
+    def _mark_pushed(self, found: Iterable[alerts.Alert], today: date) -> None:
+        floor = today - timedelta(days=alerts.CARD_DAYS)
+        pushed = self._pushed() | {str(a.txn.id): a.txn.day.isoformat() for a in found}
+        pushed = {k: v for k, v in pushed.items() if date.fromisoformat(v) >= floor}
+        db.kv_set(self.conn, PUSHED_KEY, pushed)
+
+    def _push_error(self, target: str | None) -> None:
+        if db.kv_get(self.conn, alerts.PUSH_ERROR_KEY) != target:  # zapis unieważnia migawkę
+            db.kv_set(self.conn, alerts.PUSH_ERROR_KEY, target)
+
+    def set_alert_min(self, value: int) -> None:
+        """Zmiana progu z panelu: płatności, które łapie dopiero nowy próg, zostają w dzwonku
+        bez pusha (obniżenie progu nie wysyła serii o dwóch tygodniach wstecz)."""
+        today = self.now().date()
+        before = self._push_candidates(today)
+        alerts.set_min_amount(self.conn, value)
+        new = [a for i, a in self._push_candidates(today).items() if i not in before]
+        if new:
+            self._mark_pushed(new, today)
+
+    async def push_alerts(self) -> None:
+        """Push o dużym wydatku i podwójnym obciążeniu (M39 E2): raz na transakcję, bez kart
+        ukrytych i usuniętych w dzwonku.
+
+        Nieudana wysyłka jest ponawiana przy następnym odświeżeniu i daje kartę w dzwonku. Błąd
+        HTTP dotyczy jednej wiadomości, brak połączenia przerywa przebieg. Po przekroczeniu czasu
+        odpowiedzi HA zwykle już przyjął wiadomość, więc nie ma ponowienia.
         """
         target = self.settings.alert_notify_service
         if not target:
+            self._push_error(None)
             return
         async with self.push_lock:  # odświeżenia bywają równoległe
             today = self.now().date()
-            floor = today - timedelta(days=alerts.CARD_DAYS)
-            pushed: dict[str, str] = db.kv_get(self.conn, PUSHED_KEY) or {}
-            # `find` zwraca „double” po „large”, więc przy obu wygrywa podwójne obciążenie
-            per_txn = {
-                a.txn.id: a
-                for a in alerts.find(self.snapshot, today)
-                if a.kind in ("large", "double")
-            }
+            found = self._push_candidates(today)
             minimum = alerts.min_amount(self.conn)
-            for txn_id, a in per_txn.items():
-                if str(txn_id) in pushed:
+            for txn_id, a in found.items():
+                if str(txn_id) in self._pushed():
                     continue
                 item = inbox.alert_item(a, minimum)
+                if not inbox.visible(self.conn, [item]):
+                    continue
                 try:
                     data = self._click_data(item.link)
                     await self.ha.notify(target, item.title, item.detail, data)
                 except HAError as exc:
-                    log.warning("Alert wydatku niewysłany do %s: %s", target, exc)
+                    log.warning(
+                        "Alert wydatku (%s, transakcja %d) do %s: %s", a.kind, txn_id, target, exc
+                    )
+                    if isinstance(exc.__cause__, httpx.ReadTimeout):
+                        self._mark_pushed([a], today)
+                        break
+                    self._push_error(target)
+                    if exc.status is None:
+                        break
                     continue
-                pushed[str(txn_id)] = a.txn.day.isoformat()
-                pushed = {k: v for k, v in pushed.items() if date.fromisoformat(v) >= floor}
-                db.kv_set(self.conn, PUSHED_KEY, pushed)
+                self._mark_pushed([a], today)
+                self._push_error(None)
 
     async def send_due_summaries(self) -> None:
         """Jeden przebieg `summaries` — nigdy nie rzuca."""

@@ -158,6 +158,18 @@ miejsca, gdzie sprawę się załatwia, i znika sama, gdy zostanie załatwiona.
 Na 30 dni przed terminem każdej aktywnej rocznej płatności cyklicznej (wydatek) pojawia się karta
 „Przed odnowieniem” z ostatnią kwotą i zmianą r/r; bez pusha.
 
+Alerty o wydatkach żyją 14 dni od daty transakcji (nie sprzed włączenia alertów):
+
+- **Duży wydatek** — od progu ustawianego pod dzwonkiem (domyślnie 500 zł) i powyżej 95% płatności
+  z ostatniego roku u tego sprzedawcy (albo w tej kategorii); bez wystarczającej historii sam próg.
+- **Możliwe podwójne obciążenie** — ta sama kwota (od 20 zł), sprzedawca i konto w odstępie do
+  jednego dnia, bez wypłat gotówki.
+- **Nowa opłata bankowa** — opłaty z karty kredytowej od razu; opłaty z konta osobistego bank
+  oznacza dopiero w eksporcie CSV, więc bez importu w ciągu 14 dni alertu nie ma.
+
+Duże i podwójne pomijają płatności cykliczne (serie), skarbonki, oszczędności, raty, spłaty karty
+i przelewy własne.
+
 ## Kolejka „Do przejrzenia”
 
 Zakładka zbiera wszystkie transakcje **bez kategorii** (to, co
@@ -277,8 +289,9 @@ przypominane raz na dobę i znika samo, gdy problem ustąpi.
 
 Opcja `alert_notify_service` (np. `notify.<osoba>`; puste = wyłączone) wysyła push o dużym wydatku
 i możliwym podwójnym obciążeniu (opłat bankowych nie). Każda transakcja trafia na telefon raz;
-ponowienie następuje tylko po nieudanej wysyłce. Po włączeniu opcji mogą przyjść alerty z ostatnich
-14 dni.
+ponowienie następuje tylko po nieudanej wysyłce (dzwonek pokazuje wtedy błąd). Po włączeniu opcji
+mogą przyjść alerty z ostatnich 14 dni; obniżenie progu nie wysyła pushy o wcześniejszych płatnościach.
+Karty ukryte i usunięte nie są wysyłane.
 
 ## Podsumowania na telefon
 

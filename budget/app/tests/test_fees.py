@@ -79,7 +79,7 @@ def test_past_year_full_vs_full(conn: sqlite3.Connection) -> None:
     assert f.through == date(2025, 12, 31)
     assert f.total == Decimal("20.00")
     assert f.prev_total == Decimal("30.00")
-    assert f.history_since == date(2024, 1, 2)
+    assert f.history_since is None  # kilka dni bez transakcji od 1.01 to pełny rok
 
 
 def test_leap_day_previous_year_ends_feb_28(conn: sqlite3.Connection) -> None:
@@ -181,6 +181,21 @@ async def test_page_delta_only_with_full_previous_year(
     add(service.conn, "-4.00", "fee", "OPLATA STARA", day=f"{prev}-{first_day}")
     add(service.conn, "-2.00", "fee", "OPLATA NOWA", day=f"{prev + 1}-01-01")
     page = (await client.get("/spending")).text
-    card = page.split('id="oplaty"')[1].split("</section>")[0]
+    card = page.split('id="fees"')[1].split("</section>")[0]
     assert f"w tym samym okresie {prev}" in card
     assert ('class="delta' in card) is has_delta
+
+
+def test_old_excluded_rows_do_not_count_as_history(conn: sqlite3.Connection) -> None:
+    _budget_out(conn)
+    add(conn, "-9.00", "card", "ZAKUP", day="2024-01-01", account=2)
+    add(conn, "-9.00", "card", "PRZELEW", day="2024-01-01", transfer_group="t1")
+    add(conn, "-3.00", "fee", "OPLATA 2026", day="2026-06-01")
+    f = spending.fees(conn, 2026, date(2026, 12, 5))
+    assert f.prev_total is None
+
+
+def test_foreign_currency_fees_are_counted_aside(conn: sqlite3.Connection) -> None:
+    add(conn, "-9.00", "fee", "OPLATA EUR", day="2026-02-02", currency="EUR")
+    f = spending.fees(conn, 2026, date(2026, 12, 5))
+    assert (f.total, f.other_currency) == (Decimal(0), 1)

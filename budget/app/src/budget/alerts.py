@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 SINCE_KEY = "alerts_since"  # kv: dzień włączenia alertów (ISO)
 MIN_KEY = "alert_large_min"  # kv: próg dużego wydatku w zł
+PUSH_ERROR_KEY = "alerts_push_error"  # kv: cel ostatniej nieudanej wysyłki pusha, None po udanej
 DEFAULT_MIN = 500
 MAX_MIN = 1_000_000
 CARD_DAYS = 14  # alert dotyczy transakcji z tylu ostatnich dni

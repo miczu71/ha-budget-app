@@ -98,10 +98,10 @@
   </section>
 </div>
 
-<section class="card" id="oplaty">
+<section class="card" id="fees">
   <h2>Opłaty bankowe {{ fees.year }}</h2>
   <div class="big">{{ fees.total | money("PLN") }}</div>
-  <p class="small muted">od 01.01 do {{ fees.through.strftime('%d.%m') }}{% if fees.prev_total is not none %}{% set d = fees.total - fees.prev_total %} · w tym samym okresie {{ fees.year - 1 }}: {{ fees.prev_total | money("PLN") }}{% if not fees.history_since %} · {% if d == 0 %}bez zmian{% else %}<span class="delta {{ 'up' if d > 0 else 'down' }}">{{ "+" if d > 0 }}{{ d | money("PLN") }}</span>{% endif %}{% endif %}{% else %} · brak historii za {{ fees.year - 1 }}{% endif %}{% if fees.history_since %} (historia od {{ fees.history_since.strftime('%d.%m.%Y') }}){% endif %}</p>
+  <p class="small muted">od 01.01 do {{ fees.through.strftime('%d.%m') }}{% if fees.prev_total is not none %}{% set d = fees.total - fees.prev_total %} · w tym samym okresie {{ fees.year - 1 }}: {{ fees.prev_total | money("PLN") }}{% if not fees.history_since %} · {% if d == 0 %}bez zmian{% else %}<span class="delta {{ 'up' if d > 0 else 'down' }}">{{ "+" if d > 0 }}{{ d | money("PLN") }}</span>{% endif %}{% endif %}{% else %} · brak historii za {{ fees.year - 1 }}{% endif %}{% if fees.history_since %} (historia od {{ fees.history_since.strftime('%d.%m.%Y') }}){% endif %}{% if fees.other_currency %} · pominięto {{ fees.other_currency }} opłat w innej walucie niż PLN{% endif %}</p>
   {% if fees.items %}
   <details class="small"><summary>lista opłat ({{ fees.items | length }})</summary>
     <ul class="series-txns">
