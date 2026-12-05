@@ -20,7 +20,7 @@ wcześniejsze raty nie mają podziału na odsetki i kapitał.
 | Etap | Treść | Status |
 |---|---|---|
 | E1 | Dane: migracja 036, `warranty.py`, `refunds.py`, wywołanie po synchronizacji | ✅ 7d60e38 (pytest 2067, ruff, mypy; verifier APPROVE + 3 poprawki) |
-| E2 | Dzwonek (`warranty_proposals`, `warranty_ending`, `refund_overdue` + push) i UI (zakładki na `/faktury`, „zwracam” przy transakcji) | |
+| E2 | Dzwonek (`warranty_proposals`, `warranty_ending`, `refund_overdue` + push) i UI (zakładki na `/faktury`, „zwracam” przy transakcji) | ✅ a707a92, e86859c, 570d0d2 + układ (pytest 2107, ruff, mypy; 2× verifier APPROVE; przeglądarka 390 px na kopii księgi, konsola czysta) |
 | E3 | Korekty: Budżet czyta `kind`/`corrects` z `faktury.json`; stack `faktury-sklepy` je zapisuje (`up -d --build` po pytaniu) | |
 | E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo | |
 
@@ -33,6 +33,12 @@ Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
   (liczone od dnia zakupu, nie od utworzenia oczekiwania).
 - Znane ograniczenia: zmiana kolejności pozycji po reimporcie faktury może pomylić gwarancje; odrzucona
   gwarancja blokuje tę pozycję także po połączeniu faktury z inną płatnością.
+
+## Uwagi po E2
+- Pierwsze dwa punkty uwag po E1 załatwione: `link_extras()` po akcjach w panelu i imporcie CSV; `propose` usuwa
+  nieaktualne propozycje.
+- Przegląd w E4: karta błędu pusha jest wspólna dla alertów i zwrotów (decyduje ostatni wynik w przebiegu);
+  brak testu sekcji „Dopasowane” na `/faktury/zwroty`.
 
 ## Weryfikacja
 `uv run pytest --basetemp=/dev/shm/...` w `budget/app` (plikami przy braku miejsca), ruff, mypy; dla stacku
