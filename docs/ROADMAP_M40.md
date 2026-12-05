@@ -21,8 +21,8 @@ wcześniejsze raty nie mają podziału na odsetki i kapitał.
 |---|---|---|
 | E1 | Dane: migracja 036, `warranty.py`, `refunds.py`, wywołanie po synchronizacji | ✅ 7d60e38 (pytest 2067, ruff, mypy; verifier APPROVE + 3 poprawki) |
 | E2 | Dzwonek (`warranty_proposals`, `warranty_ending`, `refund_overdue` + push) i UI (zakładki na `/faktury`, „zwracam” przy transakcji) | ✅ a707a92, e86859c, 570d0d2 + układ (pytest 2107, ruff, mypy; 2× verifier APPROVE; przeglądarka 390 px na kopii księgi, konsola czysta) |
-| E3 | Korekty: Budżet czyta `kind`/`corrects` z `faktury.json`; stack `faktury-sklepy` je zapisuje (`up -d --build` po pytaniu) | |
-| E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo | |
+| E3 | Korekty: Budżet czyta `rodzaj`/`koryguje` z `faktury.json` (kolumny `kind`/`corrects`, migracja 037); stack `faktury-sklepy` je zapisuje | ✅ 14a5329 (pytest 2150, ruff, mypy; verifier APPROVE; stack: 13 testów, **jeszcze niewdrożony**) |
+| E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo → stack `up -d --build` po pytaniu | |
 
 Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
 
@@ -40,10 +40,17 @@ Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
 - Przegląd w E4: karta błędu pusha jest wspólna dla alertów i zwrotów (decyduje ostatni wynik w przebiegu);
   brak testu sekcji „Dopasowane” na `/faktury/zwroty`.
 
+## Uwagi po E3
+- Stack wdrażamy dopiero po wydaniu 0.84.0 (0.83.0 nie zna `rodzaj` i mógłby połączyć korektę z wydatkiem).
+  Zmienione `reader.py`, `feed.py`, `test_stack.py`; kopie `*.bak-20261205-m40`.
+- Przegląd w E4: korekta w obcej walucie nie dopasuje wpływu w PLN; numery korekt zostają w `numbers`
+  w `invoice_link.match`; ręczne oczekiwanie, które przejęło korektę, nie ma dopisku „z korekty”;
+  korekty odrzucone wcześniej jako `nie-faktura` nie są czytane ponownie.
+
 ## Weryfikacja
 `uv run pytest --basetemp=/dev/shm/...` w `budget/app` (plikami przy braku miejsca), ruff, mypy; dla stacku
 `python -m pytest test_stack.py`; przeglądarka na kopii księgi przed wydaniem.
 
 ## Rollback
-Add-on: instalacja 0.83.0 / backup z aktualizacji; migracja 036 tylko dodaje tabele. Stack: przywrócenie
-`reader.py` i `up -d --build`; Budżet ignoruje korekty bez pól. Push wyłącza pusta `alert_notify_service`.
+Add-on: instalacja 0.83.0 / backup z aktualizacji; migracje 036/037 tylko dodają. Stack: przywrócenie
+`reader.py` i `feed.py` z kopii i `up -d --build`; Budżet ignoruje korekty bez pól. Push wyłącza pusta `alert_notify_service`.
