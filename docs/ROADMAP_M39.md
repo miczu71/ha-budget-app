@@ -36,10 +36,13 @@ obciążenia (0 / 1 / 2 dni); czy przewalutowanie występuje jako osobna transak
 Skill `pomiar`. DONE: tabela wariantów w `docs/POMIAR_M39.md` (bez kwot i nazw), wybrany wariant
 ≤ ~4 karty „dużego”/podwójnego na miesiąc.
 
-### E1 — wykrywanie i karty w dzwonku
+### E1 — wykrywanie i karty w dzwonku ✅ 2026-12-05
 Nowy moduł `budget/alerts.py` (czyste funkcje na `Snapshot`): duży wydatek, podwójne obciążenie,
 nowa opłata; dostawcy w `inbox.PROVIDERS` (tytuł karty zawiera datę i sprzedawcę → osobny klucz);
 pole kwoty minimalnej w panelu (`kv`). Testy: `tests/test_alerts.py`. TDD.
+Zrobione (`PLAN_M39_E1.md`): 1922 testy plikami (jeden błąd naprawiony: `alerts_since` zapisywane w
+`Service.__init__`), ruff, mypy; na kopii księgi 12 mies.: duże 27, podwójne 4, opłaty 4 — zgodnie z E0.
+Dla E2: źródło alertów to `alerts.find(snapshot, today)`.
 
 ### E2 — push
 `config.yaml`, `settings.py`, `run.sh`/`translations`: `alert_notify_service` (walidacja `_NOTIFY_RE`);

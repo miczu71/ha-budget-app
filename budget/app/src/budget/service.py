@@ -16,8 +16,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from budget import forecast as forecast_mod
 from budget import (
+    alerts,
     fx,
     ha_publisher,
     inbox,
@@ -42,6 +42,7 @@ from budget import (
     wibor,
     year,
 )
+from budget import forecast as forecast_mod
 from budget.categorize import engine as categorize
 from budget.eb_client import EBClient, EBError, PsuHeaders
 from budget.ha_client import HAClient, HAError
@@ -96,6 +97,9 @@ class Service:
         self.advice_memo = invest.AdviceMemo()
         self.preview_memo = summary.PreviewMemo()
         self.snapshot = Snapshot(conn)
+        # data włączenia alertów (M39) zapisana przy starcie: zapis przy pierwszym dzwonku
+        # unieważniłby migawkę w środku renderowania strony
+        alerts.since(conn, self.now().date())
         self._eb_base_url = eb_base_url or settings.eb_base_url
 
     # --- Enable Banking ---------------------------------------------------------------------
