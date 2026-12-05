@@ -44,10 +44,13 @@ Zrobione (`PLAN_M39_E1.md`): 1922 testy plikami (jeden błąd naprawiony: `alert
 `Service.__init__`), ruff, mypy; na kopii księgi 12 mies.: duże 27, podwójne 4, opłaty 4 — zgodnie z E0.
 Dla E2: źródło alertów to `alerts.find(snapshot, today)`.
 
-### E2 — push
+### E2 — push ✅ 2026-12-05
 `config.yaml`, `settings.py`, `run.sh`/`translations`: `alert_notify_service` (walidacja `_NOTIFY_RE`);
 wysyłka w `service.refresh` po `notifier.process`, przez `ha.notify`, błąd nie zatrzymuje synchronizacji.
 Testy: jednorazowość, brak opcji = brak pusha, błąd HA = ponowienie przy następnym odświeżeniu.
+Zrobione (`PLAN_M39_E2.md`, 1799744): `Service.push_alerts` (lista w `kv` `alerts_pushed`, blokada na
+równoległe odświeżenia), tekst wspólny z kartą (`inbox.alert_item`); 1935 testów plikami, ruff, mypy.
+Do sprawdzenia w E5 na żywo: czy push dochodzi i czy dotknięcie otwiera transakcje.
 
 ### E3 — przed odnowieniem
 Dostawca w `inbox`: aktywne serie `cadence == "Y"`, wydatkowe; termin z `recurring.schedule.due_date`;
