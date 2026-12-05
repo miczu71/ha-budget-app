@@ -1308,7 +1308,7 @@ def test_foreign_rate_is_from_previous_table(conn: sqlite3.Connection) -> None:
 def test_foreign_without_rate_does_not_link(conn: sqlite3.Connection, day: str | None) -> None:
     invoice = mail(conn, currency="EUR", issued="2026-09-10")
     if day:  # za stara albo z dnia płatności
-        rate(conn, "2026-08-20" if day == "2026-08-20" else day)
+        rate(conn, day)
     t = buy(conn, "-400.00")
     other = buy(conn, "-400.00", "SKLEP X")
     assert match(conn) == invoice_link.MatchResult(0, 0, 1)

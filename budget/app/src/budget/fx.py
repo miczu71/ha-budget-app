@@ -101,6 +101,16 @@ class Rates:
         return start
 
 
+async def _pull(
+    conn: sqlite3.Connection, cur: str, start: date, day: date, get: Fetch | None
+) -> None:
+    """Pobiera i zapisuje kursy jednej waluty; nieudane tylko loguje."""
+    try:
+        store(conn, cur, await (get or fetch)(cur, start, day))
+    except Exception as exc:  # sieć, NBP, baza
+        log.warning("Kursy NBP %s nieudane: %s", cur, exc)
+
+
 async def refresh(
     conn: sqlite3.Connection, day: date, get: Fetch | None = None, since: date | None = None
 ) -> None:
@@ -120,12 +130,7 @@ async def refresh(
         found = rates.at(cur, day)
         if since is None and found and found[0] >= day - timedelta(days=FRESH_DAYS):
             continue
-        try:
-            store(
-                conn, cur, await (get or fetch)(cur, since or day - timedelta(days=LOOKBACK), day)
-            )
-        except Exception as exc:  # sieć, NBP, baza
-            log.warning("Kursy NBP %s nieudane: %s", cur, exc)
+        await _pull(conn, cur, since or day - timedelta(days=LOOKBACK), day, get)
 
 
 async def refresh_invoices(conn: sqlite3.Connection, day: date, get: Fetch | None = None) -> None:
@@ -149,10 +154,7 @@ async def refresh_invoices(conn: sqlite3.Connection, day: date, get: Fetch | Non
         have = rates.reach(cur, start)
         if have >= day - timedelta(days=FRESH_DAYS):
             continue
-        try:
-            store(conn, cur, await (get or fetch)(cur, have, day))
-        except Exception as exc:  # sieć, NBP, baza
-            log.warning("Kursy NBP %s nieudane: %s", cur, exc)
+        await _pull(conn, cur, have, day, get)
 
 
 def covers(conn: sqlite3.Connection, since: date) -> bool:
