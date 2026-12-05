@@ -60,9 +60,9 @@ ALIASES = {  # wzorzec z nazwy prawnej → marka w opisach płatności
     "P4": ("PLAY",),  # krótsze od `MIN_PATTERN`: działa tylko przez alias
     "AUTOBAHNEN": ("ASFINAG",),
 }
-# poczta: wzorzec sprzedawcy → stała opłata, jak `Vendor.fee`
-SELLER_FEES = {"PLAY": Decimal("1.99")}
-INTERMEDIARY = re.compile(r"(?<![A-Z0-9])(?:ALLEGRO|PAYPRO|PAYU|PRZELEWY24)")
+# poczta: słowo w nazwie sprzedawcy → stała opłata, jak `Vendor.fee`
+SELLER_FEES = {"P4": Decimal("1.99")}
+INTERMEDIARY = re.compile(r"(?<![A-Z0-9])(?:ALLEGRO(?:PAY)?|PAYPRO|PAYU|PRZELEWY24)(?![A-Z])")
 # marki będące zwykłym słowem: własne wyrażenie zamiast samego początku słowa
 STRICT = {"PLAY": r"(?<![A-Z0-9])(?<!GOOGLE[ *])PLAY(?![A-Z0-9])"}
 
@@ -385,7 +385,8 @@ def _amount_fits(invoice: Choice, payment: _Payment, rates: fx.Rates) -> bool:
 
 @lru_cache(maxsize=1024)
 def _seller_fee(seller: str | None) -> Decimal | None:
-    return next((SELLER_FEES[p] for p in seller_patterns(seller) if p in SELLER_FEES), None)
+    words = re.findall(r"[A-Z0-9]+", fold(seller))
+    return next((SELLER_FEES[w] for w in words if w in SELLER_FEES), None)
 
 
 def _same_amount(invoice: Choice, payment: _Payment, rates: fx.Rates) -> bool:
@@ -479,7 +480,9 @@ def match(conn: sqlite3.Connection) -> MatchResult:
     via = [
         p
         for p in expenses
-        if p.via and p.id not in claimed and not any(_amount_fits(i, p, rates) for i in doubtful)
+        if p.via
+        and p.id not in claimed
+        and not any((p.id, i.id) not in rejected and _amount_fits(i, p, rates) for i in doubtful)
     ]
     by_via = {
         i.id: [

@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from budget import __main__ as entry
-from budget import invoice_link, invoices, ledger, sync_service
+from budget import fx, invoice_link, invoices, ledger, sync_service
 from budget.ha_client import HAClient
 from budget.service import Service
 from budget.settings import Settings
@@ -536,6 +536,12 @@ async def test_sync_imports_invoices(service: Service, monkeypatch: pytest.Monke
     async def nothing() -> None:
         return None
 
+    rated: list[bool] = []
+
+    async def fake_rates(*args: Any) -> None:
+        rated.append(True)
+
+    monkeypatch.setattr(fx, "refresh_invoices", fake_rates)
     monkeypatch.setattr(service, "eb_client", contextlib.nullcontext)
     monkeypatch.setattr(sync_service, "sync", fake_sync)
     monkeypatch.setattr(service, "refresh", nothing)
@@ -544,6 +550,7 @@ async def test_sync_imports_invoices(service: Service, monkeypatch: pytest.Monke
     _write(service.settings.invoices_dir, "alfa", [_item()])
     assert await service.sync("test") is result
     assert [r["number"] for r in _rows(service.conn)] == ["F/TEST/1/26"]
+    assert rated == [True]  # kursy walut faktur dociągnięte przy synchronizacji
 
 
 async def test_start_imports_invoices(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:

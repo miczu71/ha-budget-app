@@ -928,7 +928,7 @@ def test_mail_number_links_at_any_amount_and_date(conn: sqlite3.Connection) -> N
     assert pairs(conn) == {t: invoice} and plain not in pairs(conn)
 
 
-def test_mail_number_needs_seller_payment(conn: sqlite3.Connection) -> None:
+def test_mail_number_without_seller_needs_amount(conn: sqlite3.Connection) -> None:
     mail(conn)
     buy(conn, "-99.00", f"SKLEP X {NUMBER}")  # bez sprzedawcy liczy się też kwota
     assert match(conn) == invoice_link.MatchResult(0, 0, 1)
@@ -1261,6 +1261,12 @@ def test_operator_fee(conn: sqlite3.Connection, amount: str, linked: int) -> Non
     mail(conn, seller="P4")
     buy(conn, amount, "PLAY FAKTURA")
     assert match(conn).linked == linked
+
+
+def test_operator_fee_only_for_operator(conn: sqlite3.Connection) -> None:
+    mail(conn, seller="Fun Play Sp. z o.o.")
+    buy(conn, "-101.99", "PLAY FAKTURA")
+    assert match(conn).linked == 0
 
 
 def test_operator_fee_two_payments_stay_unlinked(conn: sqlite3.Connection) -> None:
@@ -1662,3 +1668,37 @@ async def test_service_fetches_rates_before_linking(
     monkeypatch.setattr(fx, "fetch", get)
     assert await service.import_invoices() == invoices.StoreResult(added=0, updated=0)
     assert set(pairs(service.conn)) == ({zloty} if fails else {zloty, foreign})
+
+
+@pytest.mark.parametrize("description", ["SKLEP UL. ALLEGROWA 5", "PAYUP SERWIS"])
+def test_intermediary_needs_whole_word(conn: sqlite3.Connection, description: str) -> None:
+    mail(conn)
+    buy(conn, description=description)
+    assert match(conn).linked == 0
+
+
+def test_rejected_doubtful_invoice_does_not_block_intermediary(conn: sqlite3.Connection) -> None:
+    clean = mail(conn)
+    doubtful = mail(conn, "FV/TEST/1002/26", needs_review=True)
+    t = buy(conn, description="PAYU XX")
+    conn.execute("INSERT INTO txn_invoice_reject (txn_id, invoice_id) VALUES (?, ?)", (t, doubtful))
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: clean}
+
+
+async def test_invoice_rates_history_is_bounded(conn: sqlite3.Connection) -> None:
+    calls: list[tuple[str, date, date]] = []
+    mail(conn, currency="EUR", issued="0001-03-01", due=None)
+    await fx.refresh_invoices(conn, TODAY, _nbp(calls))
+    assert calls == [("EUR", TODAY - fx.INVOICE_MAX_AGE - fx.INVOICE_HISTORY, TODAY)]
+
+
+async def test_invoice_rates_empty_result_is_logged(
+    conn: sqlite3.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def nothing(cur: str, start: date, end: date) -> dict[date, Decimal]:
+        return {}
+
+    mail(conn, currency="RSD")
+    await fx.refresh_invoices(conn, TODAY, nothing)
+    assert "RSD" in caplog.text

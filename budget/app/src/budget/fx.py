@@ -24,6 +24,7 @@ MAX_SPAN = 93  # dni w jednym zapytaniu (limit NBP)
 LOOKBACK = 10  # dni wstecz szukania tabeli (weekend + święta)
 FRESH_DAYS = 4  # starsza tabela niż tyle dni = dociągnij nowe
 INVOICE_HISTORY = timedelta(days=200)  # zapas przed najstarszą fakturą w obcej walucie
+INVOICE_MAX_AGE = timedelta(days=5 * 365)  # starsza data faktury to zwykle błąd odczytu
 
 Fetch = Callable[[str, date, date], Awaitable[dict[date, Decimal]]]
 
@@ -106,9 +107,12 @@ async def _pull(
 ) -> None:
     """Pobiera i zapisuje kursy jednej waluty; nieudane tylko loguje."""
     try:
-        store(conn, cur, await (get or fetch)(cur, start, day))
+        found = await (get or fetch)(cur, start, day)
+        if not found:  # np. waluta spoza tabeli A
+            log.warning("Kursy NBP %s: brak tabel %s – %s", cur, start, day)
+        store(conn, cur, found)
     except Exception as exc:  # sieć, NBP, baza
-        log.warning("Kursy NBP %s nieudane: %s", cur, exc)
+        log.warning("Kursy NBP %s nieudane (%s – %s): %r", cur, start, day, exc)
 
 
 async def refresh(
@@ -140,7 +144,7 @@ async def refresh_invoices(conn: sqlite3.Connection, day: date, get: Fetch | Non
     try:
         rates = Rates(conn)
         wanted = [
-            (str(cur), date.fromisoformat(oldest) - INVOICE_HISTORY)
+            (str(cur), max(date.fromisoformat(oldest), day - INVOICE_MAX_AGE) - INVOICE_HISTORY)
             for cur, oldest in conn.execute(
                 "SELECT currency, min(issued_on) FROM invoice "
                 "WHERE currency NOT IN ('PLN', '') AND issued_on IS NOT NULL "
