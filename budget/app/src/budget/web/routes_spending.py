@@ -54,6 +54,7 @@ def router(panel: Panel) -> APIRouter:
             flow_label=str(start.year) if year else month_label(start),
             date_from=start.isoformat(),
             date_to=date.fromordinal(end).isoformat(),
+            fees=spending.fees(panel.conn, start.year, today),
         )
 
     return r

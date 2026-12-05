@@ -20,6 +20,7 @@ from decimal import Decimal
 
 from budget.categorize import taxonomy
 from budget.categorize.taxonomy import Category
+from budget.kinds import Kind
 from budget.normalize import fold, merchant_ident
 
 ZERO = Decimal(0)
@@ -351,6 +352,69 @@ def merchants(
             label = label[: MERCHANT_LABEL - 1].rstrip() + "…"
         out.append(Merchant(label, amount, len(txns[key])))
     return sorted(out, key=lambda m: m.amount, reverse=True)
+
+
+@dataclass(frozen=True)
+class Fee:
+    day: date
+    label: str
+    amount: Decimal  # dodatnia = zapłacono, ujemna = zwrot opłaty
+
+
+@dataclass(frozen=True)
+class Fees:
+    year: int
+    through: date  # ostatni dzień okresu, włącznie
+    total: Decimal  # netto: zwrot zmniejsza sumę
+    prev_total: Decimal | None  # ten sam okres roku poprzedniego; None bez historii
+    history_since: date | None  # pierwsza transakcja w środku roku poprzedniego
+    items: list[Fee]  # od najnowszej
+
+
+def _same_day_prev_year(d: date, year: int) -> date:
+    try:
+        return d.replace(year=year)
+    except ValueError:  # 29.02 → 28.02
+        return d.replace(year=year, day=28)
+
+
+def _fee_items(conn: sqlite3.Connection, start: date, end: date) -> list[Fee]:
+    """Opłaty z [start, end) jedną pozycją na transakcję (podział się sumuje), od najnowszej."""
+    by_txn: dict[int, list[sqlite3.Row]] = defaultdict(list)
+    for r in _rows(conn, start, end, details=True):
+        if r["kind"] == Kind.FEE.value and r["currency"] == BASE_CURRENCY:
+            by_txn[int(r["id"])].append(r)
+    found = []
+    for txn_id, parts in by_txn.items():
+        first = parts[0]
+        amount = -sum((Decimal(p["amount"]) for p in parts), ZERO)
+        label = first["merchant"] or first["description"] or first["counterparty_name"]
+        day = date.fromisoformat(first["day"])
+        found.append((day, txn_id, Fee(day, label or "bez nazwy", amount)))
+    found.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [f for _, _, f in found]
+
+
+def fees(conn: sqlite3.Connection, year: int, today: date) -> Fees:
+    """Opłaty bankowe roku `year` do `today` (lub końca roku) z porównaniem z tym samym
+    okresem roku poprzedniego; zakres i filtry jak w reszcie ekranu (`_rows`)."""
+    through = min(today, date(year, 12, 31))
+    prev_start = date(year - 1, 1, 1)
+    prev_through = _same_day_prev_year(through, year - 1)
+    items = _fee_items(conn, date(year, 1, 1), through + timedelta(days=1))
+    total = sum((f.amount for f in items), ZERO)
+    days = [date.fromisoformat(r["day"]) for r in _rows(conn, None, None, True) if r["day"]]
+    earliest = min(days, default=None)
+    prev_total: Decimal | None = None
+    history_since: date | None = None
+    if earliest is not None and earliest <= prev_through:
+        prev_total = sum(
+            (f.amount for f in _fee_items(conn, prev_start, prev_through + timedelta(days=1))),
+            ZERO,
+        )
+        if earliest > prev_start:
+            history_since = earliest
+    return Fees(year, through, total, prev_total, history_since, items)
 
 
 def totals(leaves: Mapping[int, Category], s: Sums) -> tuple[Decimal, Decimal]:
