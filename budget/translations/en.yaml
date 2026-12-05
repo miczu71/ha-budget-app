@@ -26,6 +26,9 @@ configuration:
   summary_notify_service:
     name: Summary notify service
     description: Optional, e.g. notify.<group> — weekly summary on Monday and month close on the 1st, at 07:00. Empty = off.
+  alert_notify_service:
+    name: Spending alerts notify service
+    description: Optional, e.g. notify.<person> — push about an unusually large spend and a possible double charge. Empty = no push.
   calendar_entity:
     name: Payment calendar entity
     description: Optional, e.g. calendar.<name> — Remote Calendar entity reading /calendar.ics, refreshed after each sync.

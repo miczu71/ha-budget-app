@@ -169,3 +169,16 @@ def test_banks_extra_list_and_env_csv(tmp_path: Path) -> None:
         {"BUDGET_OPTIONS_PATH": "/nonexistent", "BUDGET_ASPSP_NAMES": "VeloBank, Bank Millennium"}
     )
     assert env.banks == ("Bank Millennium", "VeloBank")
+
+
+def test_alert_notify_service_blank_is_none(tmp_path: Path) -> None:
+    path = _options(tmp_path, alert_notify_service="  ")
+    assert load_settings({"BUDGET_OPTIONS_PATH": str(path)}).alert_notify_service is None
+    path = _options(tmp_path, alert_notify_service="notify.osoba")
+    assert load_settings({"BUDGET_OPTIONS_PATH": str(path)}).alert_notify_service == "notify.osoba"
+
+
+def test_invalid_alert_notify_service(tmp_path: Path) -> None:
+    path = _options(tmp_path, alert_notify_service="mobile_app_x")
+    with pytest.raises(SettingsError, match="alert_notify_service"):
+        load_settings({"BUDGET_OPTIONS_PATH": str(path)})

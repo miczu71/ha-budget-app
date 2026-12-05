@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from itertools import count
+from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 
 from budget import alerts, inbox, money, summary
 from budget.categorize.rules import TextCondition
+from budget.ha_client import HAError
 from budget.recurring import series as S
 from budget.recurring.series import Conditions
 from budget.service import Service
+from budget.settings import Settings
 from budget.snapshot import Snapshot
 from budget.storage import db
 from budget.storage.db import now_iso
@@ -334,3 +339,177 @@ async def test_alert_min_rejects_zero(
 
     assert r.status_code == 422
     assert alerts.min_amount(service.conn) == alerts.DEFAULT_MIN
+
+
+# --- push o alertach (M39 E2) -------------------------------------------------------------
+
+NOW = datetime(2026, 10, 20, 8, 0, tzinfo=ZoneInfo("Europe/Warsaw"))
+
+
+class FakeHA:
+    available = True
+
+    def __init__(self, fail_first: int = 0) -> None:
+        self.sent: list[tuple[str, str, str, Any]] = []
+        self.fail_first = fail_first  # tyle pierwszych wysyłek rzuca HAError
+
+    async def notify(self, service: str, title: str, message: str, data: Any = None) -> None:
+        await asyncio.sleep(0)  # oddaje sterowanie: wyścig dwóch odświeżeń
+        if self.fail_first > 0:
+            self.fail_first -= 1
+            raise HAError("chwilowo niedostępne")
+        self.sent.append((service, title, message, data))
+
+
+def _push_service(service: Service, ha: FakeHA, target: str | None = "notify.osoba") -> Service:
+    service.settings = Settings(**{**service.settings.model_dump(), "alert_notify_service": target})
+    service.ha = ha  # type: ignore[assignment]
+    service.notifier.panel_url = "/app/x_budget"
+    db.kv_set(service.conn, alerts.SINCE_KEY, "2026-01-01")
+    _accounts(service.conn)
+    return service
+
+
+def _accounts(conn: sqlite3.Connection) -> None:
+    now = now_iso()
+    conn.execute(
+        "INSERT INTO account (id, kind, iban, currency, created_at) "
+        "VALUES (1, 'current', 'PL00111122223333444455556666', 'PLN', ?)",
+        (now,),
+    )
+    conn.execute(
+        "INSERT INTO account (id, kind, currency, created_at) VALUES (2, 'card', 'PLN', ?)", (now,)
+    )
+
+
+async def test_large_spend_pushed_once(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    await service.push_alerts()
+    await service.push_alerts()
+    assert len(ha.sent) == 1
+    target, title, _, data = ha.sent[0]
+    assert target == "notify.osoba"
+    assert title.startswith("Duży wydatek: Sklep Testowy")
+    assert data["clickAction"].startswith("/app/x_budget/transactions?")
+    assert data["url"] == data["clickAction"]
+    assert db.kv_get(service.conn, "alerts_pushed") == {str(_only_id(service.conn)): "2026-10-19"}
+
+
+def _only_id(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT id FROM txn").fetchone()
+    return int(row[0])
+
+
+async def test_double_charge_pushed(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-30.00", "2026-10-18", "Sklep Testowy")
+    _txn(service.conn, "-30.00", "2026-10-19", "Sklep Testowy")
+    await service.push_alerts()
+    assert len(ha.sent) == 1
+    assert ha.sent[0][1].startswith("Możliwe podwójne obciążenie: Sklep Testowy")
+
+
+async def test_fee_not_pushed(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-5.00", "2026-10-19", "Bank Testowy", kind="fee")
+    await service.push_alerts()
+    assert ha.sent == []
+
+
+async def test_both_kinds_one_push_double_wins(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-18", "Sklep Testowy")
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    await service.push_alerts()
+    assert len(ha.sent) == 2
+    later = [s for s in ha.sent if "(19.10)" in s[1]]
+    assert len(later) == 1 and later[0][1].startswith("Możliwe podwójne obciążenie")
+
+
+async def test_no_option_no_push(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    ha = FakeHA()
+    _push_service(service, ha, target=None)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    await service.push_alerts()
+    assert ha.sent == []
+    assert db.kv_get(service.conn, "alerts_pushed") is None
+
+
+async def test_failed_push_retried_next_time(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA(fail_first=1)
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    await service.push_alerts()
+    assert ha.sent == []
+    assert db.kv_get(service.conn, "alerts_pushed") is None
+    await service.push_alerts()
+    assert len(ha.sent) == 1
+
+
+async def test_one_failed_push_does_not_block_other(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA(fail_first=1)
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-18", "Sklep A")
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep B")
+    await service.push_alerts()
+    assert len(ha.sent) == 1
+    assert len(db.kv_get(service.conn, "alerts_pushed")) == 1
+    await service.push_alerts()
+    assert len(ha.sent) == 2
+
+
+async def test_parallel_refresh_pushes_once(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    await asyncio.gather(service.push_alerts(), service.push_alerts())
+    assert len(ha.sent) == 1
+
+
+async def test_old_pushed_entry_pruned(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    db.kv_set(service.conn, "alerts_pushed", {"999": "2026-09-01"})
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    await service.push_alerts()
+    pushed = db.kv_get(service.conn, "alerts_pushed")
+    assert "999" not in pushed and len(pushed) == 1
+
+
+async def test_refresh_pushes_and_survives_error(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FakeHA()
+    _push_service(service, ha)
+    monkeypatch.setattr(service, "now", lambda: NOW)
+    _txn(service.conn, "-900.00", "2026-10-19", "Sklep Testowy")
+    await service.refresh()
+    assert len(ha.sent) == 1
+
+    async def boom() -> None:
+        raise RuntimeError("test")
+
+    monkeypatch.setattr(service, "push_alerts", boom)
+    await service.refresh()  # nie rzuca

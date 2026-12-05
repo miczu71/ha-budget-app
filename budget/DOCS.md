@@ -271,6 +271,11 @@ Powiadomienie w HA (i opcjonalnie przez `notify_service`) gdy: zgoda wygasa w ci
 nie udały, okno transakcji nie zmieściło się w limicie. Aktywne powiadomienie jest
 przypominane raz na dobę i znika samo, gdy problem ustąpi.
 
+Opcja `alert_notify_service` (np. `notify.<osoba>`; puste = wyłączone) wysyła push o dużym wydatku
+i możliwym podwójnym obciążeniu (opłat bankowych nie). Każda transakcja trafia na telefon raz;
+ponowienie następuje tylko po nieudanej wysyłce. Po włączeniu opcji mogą przyjść alerty z ostatnich
+14 dni.
+
 ## Podsumowania na telefon
 
 Opcja `summary_notify_service` (np. `notify.<grupa>`; puste = wyłączone) włącza dwie wiadomości

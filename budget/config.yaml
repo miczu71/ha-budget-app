@@ -32,6 +32,7 @@ options:
   sync_times: ["06:30", "13:30", "21:30"]
   notify_service: ""
   summary_notify_service: ""
+  alert_notify_service: ""
   calendar_entity: ""
   stocks_entity_prefix: "sensor.nokia_tracker_"
   consent_warning_days: 14
@@ -55,6 +56,7 @@ schema:
   sync_times: ["match(^([01]\\d|2[0-3]):[0-5]\\d$)"]
   notify_service: "match(^(notify\\.[a-z0-9_]+)?$)?"
   summary_notify_service: "match(^(notify\\.[a-z0-9_]+)?$)?"
+  alert_notify_service: "match(^(notify\\.[a-z0-9_]+)?$)?"
   calendar_entity: "match(^(calendar\\.[a-z0-9_]+)?$)?"
   stocks_entity_prefix: "match(^(sensor\\.[a-z0-9_]+_)?$)?"
   consent_warning_days: "int(1,60)"

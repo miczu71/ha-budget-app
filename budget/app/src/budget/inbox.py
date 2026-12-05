@@ -680,39 +680,41 @@ ALERT_KIND_TITLES = {
 }
 
 
+def alert_item(a: alerts.Alert, minimum: int) -> Item:
+    """Karta jednego alertu wydatków (M39 E1); ten sam tekst używa push (M39 E2)."""
+    t = a.txn
+    name = t.merchant or t.description or "bez nazwy"
+    when = f"{t.day:%d.%m}"
+    amount = money.pl(abs(t.amount), "PLN")
+    if a.kind == "large":
+        if a.usual is None:
+            detail = (
+                f"Powyżej progu {summary.zl(Decimal(minimum))}; za mało historii do porównania."
+            )
+        else:
+            detail = f"Zwykle do {summary.zl(a.usual)} (95% wcześniejszych płatności)."
+        title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
+        severity: Severity = "warn"
+    elif a.kind == "double":
+        detail = f"Ta sama kwota z tego samego konta także {a.other_day:%d.%m}."
+        title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
+        severity = "warn"
+    else:
+        title = f"{ALERT_KIND_TITLES[a.kind]}: {amount} ({when})"
+        detail = name
+        severity = "info"
+    start = a.other_day if a.kind == "double" and a.other_day else t.day
+    link = (
+        f"/transactions?account={t.facts.account_id}&date_from={start.isoformat()}"
+        f"&date_to={t.day.isoformat()}&direction=out"
+    )
+    return Item(f"alert_{a.kind}:{t.id}", title, 1, link, severity, detail)
+
+
 def spend_alerts(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
     """Alerty wydatków (M39 E1): duży wydatek, podwójne obciążenie, nowa opłata bankowa."""
-    out = []
-    for a in alerts.find(ctx.snap, ctx.today):
-        t = a.txn
-        name = t.merchant or t.description or "bez nazwy"
-        when = f"{t.day:%d.%m}"
-        amount = money.pl(abs(t.amount), "PLN")
-        if a.kind == "large":
-            if a.usual is None:
-                detail = (
-                    f"Powyżej progu {summary.zl(Decimal(alerts.min_amount(conn)))}; "
-                    "za mało historii do porównania."
-                )
-            else:
-                detail = f"Zwykle do {summary.zl(a.usual)} (95% wcześniejszych płatności)."
-            title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
-            severity: Severity = "warn"
-        elif a.kind == "double":
-            detail = f"Ta sama kwota z tego samego konta także {a.other_day:%d.%m}."
-            title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
-            severity = "warn"
-        else:
-            title = f"{ALERT_KIND_TITLES[a.kind]}: {amount} ({when})"
-            detail = name
-            severity = "info"
-        start = a.other_day if a.kind == "double" and a.other_day else t.day
-        link = (
-            f"/transactions?account={t.facts.account_id}&date_from={start.isoformat()}"
-            f"&date_to={t.day.isoformat()}&direction=out"
-        )
-        out.append(Item(f"alert_{a.kind}:{t.id}", title, 1, link, severity, detail))
-    return out
+    minimum = alerts.min_amount(conn)
+    return [alert_item(a, minimum) for a in alerts.find(ctx.snap, ctx.today)]
 
 
 Provider = Callable[[sqlite3.Connection, Context, BalanceMemo], list[Item]]

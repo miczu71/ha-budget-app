@@ -46,6 +46,7 @@ class Settings(BaseModel):
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     notify_service: str | None = None  # alias osoby, np. notify.<osoba>
     summary_notify_service: str | None = None  # podsumowania M6; None = wyłączone
+    alert_notify_service: str | None = None  # push o alertach wydatków (M39 E2); None = wyłączone
     calendar_entity: str | None = None  # encja Remote Calendar odświeżana po synchronizacji
     stocks_entity_prefix: str = ""  # prefiks encji akcji (M11), np. sensor.nokia_tracker_
     aspsp_name: str = "Bank Millennium"
@@ -89,7 +90,7 @@ class Settings(BaseModel):
             return tuple(dict.fromkeys(n for n in names if n))  # bez pustych i duplikatów
         return value
 
-    @field_validator("notify_service", "summary_notify_service")
+    @field_validator("notify_service", "summary_notify_service", "alert_notify_service")
     @classmethod
     def _check_notify(cls, value: str | None) -> str | None:
         if value is not None and not _NOTIFY_RE.match(value):
@@ -115,6 +116,7 @@ class Settings(BaseModel):
         "eb_redirect_url",
         "notify_service",
         "summary_notify_service",
+        "alert_notify_service",
         "calendar_entity",
         "ai_base_url",
         "ai_api_key",

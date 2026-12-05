@@ -26,6 +26,9 @@ configuration:
   summary_notify_service:
     name: Usługa podsumowań
     description: Opcjonalnie, np. notify.<grupa> — podsumowanie tygodnia w poniedziałek i zamknięcie miesiąca 1. dnia, o 7:00. Puste = wyłączone.
+  alert_notify_service:
+    name: Usługa alertów o wydatkach
+    description: Opcjonalnie, np. notify.<osoba> — push o nietypowo dużym wydatku i możliwym podwójnym obciążeniu. Puste = bez pusha.
   calendar_entity:
     name: Encja kalendarza płatności
     description: Opcjonalnie, np. calendar.<nazwa> — encja Remote Calendar czytająca /calendar.ics, odświeżana po każdej synchronizacji.

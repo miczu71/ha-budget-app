@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -49,11 +49,13 @@ from budget.ha_client import HAClient, HAError
 from budget.recurring import detect
 from budget.settings import Settings, SettingsError, resolve_private_key_path
 from budget.snapshot import Snapshot
+from budget.storage import db
 from budget.suggest import engine as suggest
 from budget.sync_service import SyncResult
 
 log = logging.getLogger(__name__)
 PAYDAY_PUSH_DAYS = 3  # wypłata wykryta przy synchronizacji bywa o dzień spóźniona
+PUSHED_KEY = "alerts_pushed"  # kv (M39 E2): {str(txn_id): data transakcji ISO} wysłanych pushy
 
 SESSION_CHECK_EVERY = timedelta(hours=6)
 REFRESH_DEBOUNCE = 2.0  # s — seria zapisów w panelu = jedno odświeżenie encji
@@ -89,6 +91,7 @@ class Service:
         self.lock = asyncio.Lock()
         self.last_result: SyncResult | None = None
         self.ai_lock = asyncio.Lock()
+        self.push_lock = asyncio.Lock()
         self._ai_task: asyncio.Task[None] | None = None
         self._refresh_task: asyncio.Task[None] | None = None
         self.balance_memo = inbox.BalanceMemo()
@@ -308,6 +311,43 @@ class Service:
             raise ServiceError(f"{target}: {exc}") from exc
         log.info("Podsumowanie %s (%s) wysłane do %s", msg.kind, msg.period, target)
 
+    async def push_alerts(self) -> None:
+        """Push o dużym wydatku i podwójnym obciążeniu (M39 E2): raz na transakcję.
+
+        Ponowienie tylko po nieudanej wysyłce (`HAError`); reszta alertów idzie dalej.
+        """
+        target = self.settings.alert_notify_service
+        if not target:
+            return
+        async with self.push_lock:  # odświeżenia bywają równoległe
+            today = self.now().date()
+            floor = today - timedelta(days=alerts.CARD_DAYS)
+            pushed: dict[str, str] = db.kv_get(self.conn, PUSHED_KEY) or {}
+            per_txn: dict[int, alerts.Alert] = {}
+            for a in alerts.find(self.snapshot, today):
+                if a.kind not in ("large", "double"):
+                    continue
+                cur = per_txn.get(a.txn.id)
+                if cur is None or (a.kind == "double" and cur.kind == "large"):
+                    per_txn[a.txn.id] = a
+            minimum = alerts.min_amount(self.conn)
+            for txn_id, a in per_txn.items():
+                if str(txn_id) in pushed:
+                    continue
+                item = inbox.alert_item(a, minimum)
+                url = self.notifier.panel_url
+                if url:
+                    url += item.link
+                data = {"clickAction": url, "url": url} if url else None
+                try:
+                    await self.ha.notify(target, item.title, item.detail, data)
+                except HAError as exc:
+                    log.warning("Alert wydatku niewysłany do %s: %s", target, exc)
+                    continue
+                pushed[str(txn_id)] = a.txn.day.isoformat()
+                pushed = {k: v for k, v in pushed.items() if date.fromisoformat(v) >= floor}
+                db.kv_set(self.conn, PUSHED_KEY, pushed)
+
     async def send_due_summaries(self) -> None:
         """Jeden przebieg `summaries` — nigdy nie rzuca."""
         if not self.settings.summary_notify_service or not self.ha.available:
@@ -525,7 +565,7 @@ class Service:
             )
         if not self.ha.available:
             return
-        alerts = notifications.evaluate(
+        ops = notifications.evaluate(
             sessions.current_all(self.conn),
             bank_failures=sync_service.bank_failures(self.conn),
             manual_sync_needed=self.manual_sync_needed(),
@@ -534,6 +574,10 @@ class Service:
             failures_to_alert=sync_service.FAILURES_TO_ALERT,
         )
         try:
-            await self.notifier.process(self.conn, alerts, now)
+            await self.notifier.process(self.conn, ops, now)
         except Exception:  # powiadomienia nie mogą zatrzymać synchronizacji
             log.exception("Błąd przetwarzania powiadomień")
+        try:
+            await self.push_alerts()
+        except Exception:  # push alertów nie może zatrzymać odświeżania
+            log.exception("Błąd push-u alertów wydatków")
