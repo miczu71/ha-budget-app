@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.84.0
+
+**Gwarancje i zwroty.** Nowe zakładki „Gwarancje” i „Zwroty” na ekranie Faktury.
+- Gwarancje: propozycje z faktur połączonych z płatnością w kategorii Elektronika albo Wyposażenie i remont
+  (pozycje od 200 zł, bez pozycji cała faktura). Po potwierdzeniu domyślnie 24 miesiące; karta w dzwonku 30 dni przed
+  końcem.
+- Zwroty: „zwracam” przy wydatku (kwota, termin domyślnie za 14 dni) oraz automatycznie z faktur korygujących.
+  Wpływ od tego samego sprzedawcy w kwocie ±1 zł zamyka oczekiwanie; po terminie karta w dzwonku i push na
+  `alert_notify_service` (od godz. 8).
+
 ## 0.83.0
 
 **Dzwonek po synchronizacji: alerty, odnowienia, opłaty bankowe.**

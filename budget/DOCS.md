@@ -318,6 +318,21 @@ Core — panel nadal tylko przez Ingress.
 2. Wpisz utworzoną encję (np. `calendar.platnosci`) w opcji `calendar_entity` — add-on odświeży
    ją po każdej synchronizacji (sama integracja pobiera kalendarz rzadko).
 
+## Gwarancje i zwroty
+
+Zakładki na ekranie „Faktury”.
+
+**Gwarancje.** Propozycje powstają z faktur w złotych połączonych z płatnością w kategorii Elektronika albo
+Wyposażenie i remont: każda pozycja od 200 zł, a bez pozycji cała faktura. Gwarancję dodajesz albo odrzucasz;
+domyślny okres to 24 miesiące od zakupu. 30 dni przed końcem w dzwonku pojawia się karta (bez pusha). „To nie ta
+faktura” usuwa gwarancje z tej faktury.
+
+**Zwroty.** Oczekiwanie dodajesz przy wydatku w Transakcjach („zwracam”: kwota i termin, domyślnie za 14 dni);
+powstaje też z faktury korygującej nie starszej niż 60 dni. Zamyka je wpływ od tego samego sprzedawcy w kwocie
+±1 zł, od zakupu do 30 dni po terminie. Po terminie dzwonek pokazuje kartę, a przy ustawionej opcji
+`alert_notify_service` przychodzi jeden push (nie przed godz. 8). Nazwy, po których nie da się dopasować wpływu,
+zamykasz ręcznie.
+
 ## Faktury
 
 Ekran „Faktury” czyta pliki `/share/faktury/<źródło>/faktury.json` i leżące obok PDF-y (tylko odczyt), przy starcie
