@@ -19,12 +19,20 @@ wcześniejsze raty nie mają podziału na odsetki i kapitał.
 
 | Etap | Treść | Status |
 |---|---|---|
-| E1 | Dane: migracja 036, `warranty.py`, `refunds.py`, wywołanie po synchronizacji | w toku |
+| E1 | Dane: migracja 036, `warranty.py`, `refunds.py`, wywołanie po synchronizacji | ✅ 7d60e38 (pytest 2067, ruff, mypy; verifier APPROVE + 3 poprawki) |
 | E2 | Dzwonek (`warranty_proposals`, `warranty_ending`, `refund_overdue` + push) i UI (zakładki na `/faktury`, „zwracam” przy transakcji) | |
 | E3 | Korekty: Budżet czyta `kind`/`corrects` z `faktury.json`; stack `faktury-sklepy` je zapisuje (`up -d --build` po pytaniu) | |
 | E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo | |
 
 Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
+
+## Uwagi po E1 (do E2)
+- `Service.link_extras()` nie jest wołane po ręcznym wyborze faktury w panelu ani po zmianie kategorii —
+  E2 ma je wywołać po tych akcjach (inaczej propozycja pojawi się dopiero po synchronizacji).
+- Parowanie zwrotu: pierwsze nieogólne słowo sprzedawcy (≥3 znaki), kwota ±1,00, od dnia zakupu do terminu + 30 dni
+  (liczone od dnia zakupu, nie od utworzenia oczekiwania).
+- Znane ograniczenia: zmiana kolejności pozycji po reimporcie faktury może pomylić gwarancje; odrzucona
+  gwarancja blokuje tę pozycję także po połączeniu faktury z inną płatnością.
 
 ## Weryfikacja
 `uv run pytest --basetemp=/dev/shm/...` w `budget/app` (plikami przy braku miejsca), ruff, mypy; dla stacku
