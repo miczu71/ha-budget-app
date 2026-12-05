@@ -208,6 +208,91 @@ def test_unlink_invoice_drops_proposed_and_active(conn: sqlite3.Connection) -> N
     assert [tuple(r) for r in left] == [("C", "rejected")]
 
 
+# --- propozycje przestarzałe (M40 E2) -------------------------------------------------------
+
+
+def _relink(conn: sqlite3.Connection, old: int, invoice_id: int) -> int:
+    conn.execute("DELETE FROM txn_invoice WHERE txn_id = ?", (old,))
+    new = add(
+        conn, "-500.00", description="SKLEP X inna", day="2026-09-11", category_id=ELECTRONICS
+    )
+    conn.execute("INSERT INTO txn_invoice VALUES (?, ?, 'chosen')", (new, invoice_id))
+    return new
+
+
+def test_propose_drops_proposal_of_detached_invoice(conn: sqlite3.Connection) -> None:
+    one(conn)
+    conn.execute("DELETE FROM txn_invoice")
+    assert warranty.propose(conn) == 0
+    assert warranty.listing(conn) == []
+
+
+def test_propose_moves_proposal_to_new_payment(conn: sqlite3.Connection) -> None:
+    invoice_id = inv(conn)
+    old = bought(conn, invoice_id)
+    warranty.propose(conn)
+    new = _relink(conn, old, invoice_id)
+    assert warranty.propose(conn) == 1
+    (w,) = warranty.listing(conn)
+    assert (w.txn_id, w.bought_on) == (new, date(2026, 9, 11))
+
+
+@pytest.mark.parametrize("category", [OTHER, None])
+def test_propose_drops_proposal_after_category_change(
+    conn: sqlite3.Connection, category: int | None
+) -> None:
+    one(conn)
+    conn.execute("UPDATE txn SET category_id = ?", (category,))
+    assert warranty.propose(conn) == 0
+    assert warranty.listing(conn) == []
+
+
+def test_propose_follows_split(conn: sqlite3.Connection) -> None:
+    txn_id = bought(conn, inv(conn), category=OTHER)
+    conn.executemany(
+        "INSERT INTO txn_split VALUES (?, ?, ?, ?, 'manual')",
+        [(txn_id, 0, OTHER, "-300.00"), (txn_id, 1, HOME, "-200.00")],
+    )
+    warranty.propose(conn)
+    (before,) = warranty.listing(conn)
+    assert warranty.propose(conn) == 0
+    assert warranty.listing(conn) == [before]
+    conn.execute("DELETE FROM txn_split")
+    assert warranty.propose(conn) == 0
+    assert warranty.listing(conn) == []
+
+
+def test_propose_drops_proposal_of_invoice_now_in_foreign_currency(
+    conn: sqlite3.Connection,
+) -> None:
+    one(conn)
+    conn.execute("UPDATE invoice SET currency = 'EUR'")
+    assert warranty.propose(conn) == 0
+    assert warranty.listing(conn) == []
+
+
+def test_propose_keeps_still_valid_proposal_untouched(conn: sqlite3.Connection) -> None:
+    bought(conn, inv(conn, items=(("Monitor", "250.00"), ("Laptop", "250.00"))))
+    warranty.propose(conn)
+    before = warranty.listing(conn)
+    changes = conn.total_changes
+    assert warranty.propose(conn) == 0
+    assert (warranty.listing(conn), conn.total_changes) == (before, changes)
+
+
+def test_propose_keeps_active_and_rejected_of_stale_pairs(conn: sqlite3.Connection) -> None:
+    bought(conn, inv(conn, items=(("Monitor", "250.00"), ("Laptop", "250.00"))))
+    warranty.propose(conn)
+    first, second = warranty.listing(conn)
+    warranty.accept(conn, first.id)
+    warranty.reject(conn, second.id)
+    conn.execute("UPDATE txn SET category_id = ?", (OTHER,))
+    conn.execute("DELETE FROM txn_invoice")
+    assert warranty.propose(conn) == 0
+    rows = conn.execute("SELECT status FROM warranty ORDER BY id")
+    assert [r[0] for r in rows] == ["active", "rejected"]
+
+
 # --- accept / reject ------------------------------------------------------------------------
 
 

@@ -33,6 +33,7 @@ from budget import (
     promo_track,
     promo_watch,
     promo_watch_velo,
+    refunds,
     review,
     rotation,
     savings,
@@ -40,6 +41,7 @@ from budget import (
     stocks,
     summary,
     sync_service,
+    warranty,
     wibor,
 )
 from budget.forecast import Forecast
@@ -716,6 +718,53 @@ def invoice_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> 
     return out
 
 
+def warranty_proposals(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Propozycje gwarancji z faktur czekające na decyzję (M40 E2)."""
+    count = sum(w.status == "proposed" for w in warranty.listing(conn))
+    if not count:
+        return []
+    return [
+        Item(
+            "warranty_proposals",
+            f"Gwarancje do potwierdzenia: {count}",
+            count,
+            "/faktury/gwarancje",
+            "info",
+            "Propozycje z faktur czekają na dodanie albo odrzucenie.",
+        )
+    ]
+
+
+def warranty_ending(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Aktywna gwarancja kończąca się w ciągu 30 dni (M40 E2); bez pusha."""
+    out = []
+    for w in warranty.ending(conn, ctx.today):
+        assert w.ends_on is not None
+        title = f"Kończy się gwarancja: {w.item} ({w.ends_on:%d.%m.%Y})"
+        detail = (
+            f"Koniec {summary.when((w.ends_on - ctx.today).days)}. "
+            f"Kwota zakupu: {money.pl(w.amount, 'PLN')}."
+        )
+        kind = f"warranty_ending:{w.id}"
+        out.append(Item(kind, title, 1, "/faktury/gwarancje", "info", detail))
+    return out
+
+
+def refund_item(r: refunds.Refund) -> Item:
+    """Karta jednego zaległego zwrotu (M40 E2); ten sam tekst używa push."""
+    title = (
+        f"Brak zwrotu: {r.seller or 'bez nazwy'}, {money.pl(r.amount, r.currency)} "
+        f"(termin {r.due_on:%d.%m.%Y})"
+    )
+    detail = "Termin minął, a w księdze nie ma pasującego wpływu."
+    return Item(f"refund_overdue:{r.id}", title, 1, "/faktury/zwroty", "warn", detail)
+
+
+def refund_overdue(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Oczekiwane zwroty po terminie (M40 E2)."""
+    return [refund_item(r) for r in refunds.overdue(conn, ctx.today)]
+
+
 ALERT_KIND_TITLES = {
     "large": "Duży wydatek",
     "double": "Możliwe podwójne obciążenie",
@@ -775,6 +824,9 @@ PROVIDERS: tuple[Provider, ...] = (
     card_limit_check,
     invoice_cards,
     invoice_stale,
+    warranty_proposals,
+    warranty_ending,
+    refund_overdue,
     spend_alerts,
     alert_push_error,
     forecast_low,

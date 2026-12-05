@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from functools import partial
+from itertools import chain
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -59,6 +61,7 @@ from budget.sync_service import SyncResult
 log = logging.getLogger(__name__)
 PAYDAY_PUSH_DAYS = 3  # wypłata wykryta przy synchronizacji bywa o dzień spóźniona
 PUSHED_KEY = "alerts_pushed"  # kv (M39 E2): {str(txn_id): data transakcji ISO} wysłanych pushy
+REFUNDS_PUSHED_KEY = "refunds_pushed"  # kv (M40 E2): id zaległych zwrotów z wysłanym pushem
 
 SESSION_CHECK_EVERY = timedelta(hours=6)
 REFRESH_DEBOUNCE = 2.0  # s — seria zapisów w panelu = jedno odświeżenie encji
@@ -69,6 +72,10 @@ def next_midnight(now: datetime) -> datetime:
     """Najbliższa północ (+ chwila) w strefie `now` — nowy „na dzień” i nowy miesiąc encji Flex."""
     day = now.date() + timedelta(days=1)
     return datetime.combine(day, time(), tzinfo=now.tzinfo) + MIDNIGHT_OFFSET
+
+
+# karta do wysłania, opis do logu, zapis „wysłane”
+Push = tuple[inbox.Item, str, Callable[[], None]]
 
 
 class ServiceError(Exception):
@@ -364,9 +371,37 @@ class Service:
         if new:
             self._mark_pushed(new, today)
 
+    def _alert_pushes(self, today: date) -> Iterator[Push]:
+        found = self._push_candidates(today)
+        minimum = alerts.min_amount(self.conn)
+        for txn_id, a in found.items():
+            if str(txn_id) not in self._pushed():
+                what = f"Alert wydatku ({a.kind}, transakcja {txn_id})"
+                yield inbox.alert_item(a, minimum), what, partial(self._mark_pushed, [a], today)
+
+    def _refunds_pushed(self) -> set[int]:
+        return set(db.kv_get(self.conn, REFUNDS_PUSHED_KEY) or [])
+
+    def _set_refunds_pushed(self, ids: set[int]) -> None:
+        db.kv_set(self.conn, REFUNDS_PUSHED_KEY, sorted(ids) or None)
+
+    def _mark_refund_pushed(self, refund_id: int) -> None:
+        self._set_refunds_pushed(self._refunds_pushed() | {refund_id})
+
+    def _refund_pushes(self, today: date) -> Iterator[Push]:
+        found = refunds.overdue(self.conn, today)
+        pushed = self._refunds_pushed()
+        still = pushed & {r.id for r in found}
+        if still != pushed:  # zapis unieważnia migawkę
+            self._set_refunds_pushed(still)
+        for r in found:
+            if r.id not in still:
+                what = f"Zaległy zwrot {r.id}"
+                yield inbox.refund_item(r), what, partial(self._mark_refund_pushed, r.id)
+
     async def push_alerts(self) -> None:
-        """Push o dużym wydatku i podwójnym obciążeniu (M39 E2): raz na transakcję, bez kart
-        ukrytych i usuniętych w dzwonku.
+        """Push o dużym wydatku i podwójnym obciążeniu (M39 E2), potem o zaległych zwrotach
+        (M40 E2): raz na transakcję albo oczekiwanie, bez kart ukrytych i usuniętych w dzwonku.
 
         Nieudana wysyłka jest ponawiana przy następnym odświeżeniu i daje kartę w dzwonku. Błąd
         HTTP dotyczy jednej wiadomości, brak połączenia przerywa przebieg. Po przekroczeniu czasu
@@ -378,30 +413,28 @@ class Service:
             return
         async with self.push_lock:  # odświeżenia bywają równoległe
             today = self.now().date()
-            found = self._push_candidates(today)
-            minimum = alerts.min_amount(self.conn)
-            for txn_id, a in found.items():
-                if str(txn_id) in self._pushed():
-                    continue
-                item = inbox.alert_item(a, minimum)
-                if not inbox.visible(self.conn, [item]):
-                    continue
-                try:
-                    data = self._click_data(item.link)
-                    await self.ha.notify(target, item.title, item.detail, data)
-                except HAError as exc:
-                    log.warning(
-                        "Alert wydatku (%s, transakcja %d) do %s: %s", a.kind, txn_id, target, exc
-                    )
-                    if isinstance(exc.__cause__, httpx.ReadTimeout):
-                        self._mark_pushed([a], today)
-                        break
-                    self._push_error(target)
-                    if exc.status is None:
-                        break
-                    continue
-                self._mark_pushed([a], today)
-                self._push_error(None)
+            await self._send_pushes(
+                target, chain(self._alert_pushes(today), self._refund_pushes(today))
+            )
+
+    async def _send_pushes(self, target: str, pushes: Iterable[Push]) -> None:
+        for item, what, mark in pushes:
+            if not inbox.visible(self.conn, [item]):
+                continue
+            try:
+                data = self._click_data(item.link)
+                await self.ha.notify(target, item.title, item.detail, data)
+            except HAError as exc:
+                log.warning("%s do %s: %s", what, target, exc)
+                if isinstance(exc.__cause__, httpx.ReadTimeout):
+                    mark()
+                    break
+                self._push_error(target)
+                if exc.status is None:
+                    break
+                continue
+            mark()
+            self._push_error(None)
 
     async def send_due_summaries(self) -> None:
         """Jeden przebieg `summaries` — nigdy nie rzuca."""

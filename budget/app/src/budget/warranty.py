@@ -41,17 +41,24 @@ class Warranty:
 
 def propose(conn: sqlite3.Connection) -> int:
     """Nowe propozycje z faktur w złotych połączonych z płatnością w `CATEGORIES` (także częścią
-    podziału): pozycje od `THRESHOLD`, bez pozycji cała faktura. Istniejące (też odrzucone) nie
-    wracają. Gdy faktura dostała pozycje, propozycja całości znika, a rozstrzygnięta całość
-    (aktywna, odrzucona) blokuje pozycje. Zwraca liczbę nowych."""
+    podziału): pozycje od `THRESHOLD`, bez pozycji cała faktura. Propozycje, których płatność i
+    faktura przestały spełniać te warunki, znikają. Istniejące (też odrzucone) nie wracają. Gdy
+    faktura dostała pozycje, propozycja całości znika, a rozstrzygnięta całość (aktywna,
+    odrzucona) blokuje pozycje. Zwraca liczbę nowych."""
     marks = ",".join("?" * len(CATEGORIES))
-    found = conn.execute(
-        "SELECT t.id, coalesce(t.tx_date, t.booking_date), i.id, i.source, i.seller, "
-        "coalesce(i.gross, i.amount) "
+    qualifying = (
         "FROM txn_invoice l JOIN txn t ON t.id = l.txn_id JOIN invoice i ON i.id = l.invoice_id "
         f"WHERE i.currency = 'PLN' AND (t.category_id IN ({marks}) OR EXISTS "
-        f"(SELECT 1 FROM txn_split s WHERE s.txn_id = t.id AND s.category_id IN ({marks}))) "
-        "ORDER BY i.id",
+        f"(SELECT 1 FROM txn_split s WHERE s.txn_id = t.id AND s.category_id IN ({marks})))"
+    )
+    conn.execute(
+        "DELETE FROM warranty WHERE status = 'proposed' "
+        f"AND (txn_id, invoice_id) NOT IN (SELECT l.txn_id, l.invoice_id {qualifying})",
+        CATEGORIES * 2,
+    )
+    found = conn.execute(
+        "SELECT t.id, coalesce(t.tx_date, t.booking_date), i.id, i.source, i.seller, "
+        f"coalesce(i.gross, i.amount) {qualifying} ORDER BY i.id",
         CATEGORIES * 2,
     ).fetchall()
     added = 0
