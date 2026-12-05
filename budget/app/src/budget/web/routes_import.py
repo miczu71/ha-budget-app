@@ -54,7 +54,6 @@ def router(panel: Panel) -> APIRouter:
             return panel.redirect(
                 request, "/import", f"Plik nie wygląda na eksport Millenetu: {exc}", "error"
             )
-        service.link_extras()  # wpływ z pliku może zamykać oczekiwany zwrot
         await service.refresh()
         reasons = ", ".join(sorted({r for _, r in stats.skipped}))
         return panel.redirect(
@@ -75,7 +74,6 @@ def router(panel: Panel) -> APIRouter:
         with ledger.transaction(conn):
             ledger.map_csv_number(conn, number, account_id)
             ledger.rebuild_derived(conn)
-        service.link_extras()
         await service.refresh()
         return panel.redirect(
             request, "/import", f"Numer …{number[-4:]} przypisany do konta #{account_id}."

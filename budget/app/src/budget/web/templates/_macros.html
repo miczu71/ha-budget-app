@@ -1,3 +1,6 @@
+{# PDF faktury w nowej karcie #}
+{% macro pdf_link(base, invoice_id, label="PDF") %}<a class="tap" href="{{ base }}/faktury/{{ invoice_id }}/pdf" target="_blank" rel="noopener">{{ label }}</a>{% endmacro %}
+
 {# Ułamek jako procent (szerokości pasków) #}
 {% macro pct(x) %}{{ "%.0f" | format(x * 100) }}%{% endmacro %}
 

@@ -5,13 +5,13 @@ Transakcję otwiera wołający.
 
 from __future__ import annotations
 
-import calendar
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
 from budget import invoice_link, money
+from budget.spending import shift_months
 
 CATEGORIES = (161, 122)  # Elektronika, Wyposażenie i remont
 THRESHOLD = Decimal("200.00")
@@ -101,12 +101,6 @@ def propose(conn: sqlite3.Connection) -> int:
     return added
 
 
-def _shift(d: date, months: int) -> date:
-    """Ten sam dzień za `months` miesięcy, przycięty do końca miesiąca (jak `loan._shift`)."""
-    y, m = divmod(d.year * 12 + d.month - 1 + months, 12)
-    return d.replace(year=y, month=m + 1, day=min(d.day, calendar.monthrange(y, m + 1)[1]))
-
-
 def accept(conn: sqlite3.Connection, warranty_id: int, months: int = DEFAULT_MONTHS) -> None:
     """Propozycja → aktywna gwarancja na `months` miesięcy od zakupu; na aktywnej zmienia okres."""
     if not 1 <= months <= MAX_MONTHS:
@@ -119,7 +113,7 @@ def accept(conn: sqlite3.Connection, warranty_id: int, months: int = DEFAULT_MON
         raise WarrantyError("Nie ma takiej gwarancji.")
     if row[0] is None:
         raise WarrantyError("Brak daty zakupu.")
-    ends_on = _shift(date.fromisoformat(row[0]), months)
+    ends_on = shift_months(date.fromisoformat(row[0]), months)
     conn.execute(
         "UPDATE warranty SET status = 'active', months = ?, ends_on = ? WHERE id = ?",
         (months, ends_on.isoformat(), warranty_id),
@@ -160,6 +154,12 @@ def _select(
         for wid, txn_id, invoice_id, position, item, amount, bought, months, ends, status,
         pdf in rows
     ]  # fmt: skip
+
+
+def proposed_count(conn: sqlite3.Connection) -> int:
+    return int(
+        conn.execute("SELECT count(*) FROM warranty WHERE status = 'proposed'").fetchone()[0]
+    )
 
 
 def ending(conn: sqlite3.Connection, today: date, days: int = 30) -> list[Warranty]:

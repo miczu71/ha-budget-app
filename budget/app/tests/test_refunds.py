@@ -81,6 +81,8 @@ def test_expect_defaults(conn: sqlite3.Connection) -> None:
         source="manual",
         status="open",
         matched_txn_id=None,
+        has_pdf=False,
+        matched_on=None,
     )
 
 
@@ -365,6 +367,8 @@ def test_correction_of_paid_invoice(conn: sqlite3.Connection) -> None:
         source="correction",
         status="open",
         matched_txn_id=None,
+        has_pdf=False,
+        matched_on=None,
     )
 
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import replace
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -174,8 +174,7 @@ def router(panel: Panel) -> APIRouter:
             receipt_chains=receipt_chains(set(links.values())),
             invoice_links=invoice_link.links(conn, [int(t["id"]) for t in rows]),
             refund_ok=expense_ids([int(t["id"]) for t in rows]),
-            open_refunds=open_refund_map(),
-            refund_due=refund_due_day(),
+            **refund_context(),
             repeatable={c.id for c in page_txns},
             total=total,
             page_no=page,  # `page` = nazwa ekranu w base.html (aktywna zakładka)
@@ -305,7 +304,6 @@ def router(panel: Panel) -> APIRouter:
                     rules.save(conn, replace(rule, category_id=cid))
                     engine.set_manual(conn, txn_id, None)  # kategorię daje teraz reguła
                     engine.recategorize(conn)
-                panel.service.link_extras()
             except (RuleError, TaxonomyError) as exc:
                 return editor(request, t, form=form, error=str(exc), category_id=cid)
         else:
@@ -314,7 +312,6 @@ def router(panel: Panel) -> APIRouter:
                 with ledger.transaction(conn):
                     engine.set_manual(conn, txn_id, int(category_id) if category_id else None)
                     engine.recategorize(conn)
-                panel.service.link_extras()
             except (TaxonomyError, ValueError) as exc:
                 error = str(exc)
         t = txn_row(conn, txn_id)
@@ -368,7 +365,6 @@ def router(panel: Panel) -> APIRouter:
         if form.get("action") == "unlink":
             with ledger.transaction(conn):
                 invoice_link.unlink(conn, txn_id)
-            panel.service.link_extras()
             return shown(request, t)
         try:
             invoice_id = int(str(form.get("invoice_id") or ""))
@@ -378,7 +374,6 @@ def router(panel: Panel) -> APIRouter:
             chosen = invoice_link.choose(conn, txn_id, invoice_id)
         if not chosen:
             return editor(request, t, error="Tej faktury nie można już wybrać.")
-        panel.service.link_extras()
         return shown(request, t)
 
     def split_editor(
@@ -423,7 +418,6 @@ def router(panel: Panel) -> APIRouter:
             with ledger.transaction(conn):
                 split.clear(conn, txn_id)
                 engine.recategorize(conn)
-            panel.service.link_extras()
             return shown(request, txn_row(conn, txn_id) or t)
         rows = [
             (str(c), str(a).strip())
@@ -441,7 +435,6 @@ def router(panel: Panel) -> APIRouter:
             with ledger.transaction(conn):
                 split.save(conn, txn_id, parts)
                 engine.recategorize(conn)
-            panel.service.link_extras()
         except (TaxonomyError, ValueError) as exc:  # AmountError dziedziczy po ValueError
             message = str(exc) if isinstance(exc, TaxonomyError) else "Niepoprawna kwota."
             return split_editor(request, t, rows, message)
@@ -457,24 +450,18 @@ def router(panel: Panel) -> APIRouter:
         ).fetchall()
         return {int(row[0]) for row in found}
 
-    def open_refund_map() -> dict[int, refunds.Refund]:
-        return {
-            r.txn_id: r
-            for r in refunds.listing(conn)
-            if r.status == "open" and r.txn_id is not None
-        }
-
-    def refund_due_day() -> str:
-        return (panel.service.now().date() + refunds.DUE_AFTER).isoformat()
+    def refund_context() -> dict[str, Any]:
+        """Dane `_txn_refund.html`."""
+        due = panel.service.now().date() + refunds.DUE_AFTER
+        return {"open_refunds": refunds.open_by_txn(conn), "refund_due": due.isoformat()}
 
     def refund_part(request: Request, t: sqlite3.Row, error: str | None = None) -> HTMLResponse:
         return panel.partial(
             request,
             "_txn_refund.html",
             t=t,
-            open_refunds=open_refund_map(),
-            refund_due=refund_due_day(),
             error=error,
+            **refund_context(),
         )
 
     @r.post("/transactions/{txn_id}/refund", response_class=HTMLResponse)
@@ -486,10 +473,9 @@ def router(panel: Panel) -> APIRouter:
         form = await request.form()
         error = None
         try:
-            raw_amount = str(form.get("amount") or "").strip().replace(",", ".")
             try:
-                amount = Decimal(raw_amount) if raw_amount else None
-            except InvalidOperation:
+                amount = money.parse(str(form.get("amount") or ""))
+            except money.AmountError:
                 raise RefundError("Kwota zwrotu musi być liczbą.") from None
             raw_due = str(form.get("due_on") or "").strip()
             try:
@@ -498,8 +484,7 @@ def router(panel: Panel) -> APIRouter:
                 raise RefundError("Termin zwrotu musi być datą.") from None
             with ledger.transaction(conn):
                 refunds.expect(conn, txn_id, amount, panel.service.now().date(), due)
-            panel.service.link_extras()  # wpływ może już być w księdze
-            panel.service.refresh_soon()
+            panel.service.link_extras()  # wpływ może już być w księdze, a odpowiedź ma to pokazać
         except RefundError as exc:
             error = str(exc)
         return refund_part(request, t, error)

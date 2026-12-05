@@ -42,6 +42,16 @@ class Refund:
     source: str
     status: str
     matched_txn_id: int | None
+    has_pdf: bool  # faktury korygującej
+    matched_on: date | None  # dzień dopasowanego wpływu
+
+
+def _has_open(conn: sqlite3.Connection, txn_id: int) -> bool:
+    return bool(
+        conn.execute(
+            "SELECT 1 FROM refund_expect WHERE txn_id = ? AND status = 'open'", (txn_id,)
+        ).fetchone()
+    )
 
 
 def expect(
@@ -69,9 +79,7 @@ def expect(
     due_on = due_on or today + DUE_AFTER
     if due_on < today:
         raise RefundError("Termin zwrotu nie może być w przeszłości.")
-    if conn.execute(
-        "SELECT 1 FROM refund_expect WHERE txn_id = ? AND status = 'open'", (txn_id,)
-    ).fetchone():
+    if _has_open(conn, txn_id):
         raise RefundError("Za tę transakcję zwrot jest już oczekiwany.")
     cursor = conn.execute(
         "INSERT INTO refund_expect "
@@ -161,9 +169,7 @@ def from_corrections(conn: sqlite3.Connection, today: date) -> int:
         if txn_id is not None:
             if _adopt(conn, txn_id, invoice_id, amount, currency):
                 continue
-            if conn.execute(
-                "SELECT 1 FROM refund_expect WHERE txn_id = ? AND status = 'open'", (txn_id,)
-            ).fetchone():
+            if _has_open(conn, txn_id):
                 txn_id = None  # jedno otwarte na zakup: zajęte przez inną korektę
         conn.execute(
             "INSERT INTO refund_expect (txn_id, invoice_id, seller, amount, currency, bought_on, "
@@ -202,7 +208,7 @@ def match(conn: sqlite3.Connection) -> int:
     """Otwarte oczekiwania (od najbliższego terminu) → najwcześniejszy pasujący, wolny wpływ tego
     samego sprzedawcy. Zwraca liczbę dopasowanych."""
     matched = 0
-    for r in _select(conn, "status = 'open'", "due_on, id"):
+    for r in _select(conn, "r.status = 'open'", "r.due_on, r.id"):
         seller = _seller_key(r.seller)
         if seller is None:
             continue
@@ -238,8 +244,11 @@ def _select(
     conn: sqlite3.Connection, where: str, order: str, args: tuple[str, ...] = ()
 ) -> list[Refund]:
     rows = conn.execute(
-        "SELECT id, txn_id, invoice_id, seller, amount, currency, bought_on, created_on, due_on, "
-        f"source, status, matched_txn_id FROM refund_expect WHERE {where} ORDER BY {order}",
+        "SELECT r.id, r.txn_id, r.invoice_id, r.seller, r.amount, r.currency, r.bought_on, "
+        "r.created_on, r.due_on, r.source, r.status, r.matched_txn_id, "
+        "coalesce(i.pdf, '') != '', coalesce(m.tx_date, m.booking_date) "
+        "FROM refund_expect r LEFT JOIN invoice i ON i.id = r.invoice_id "
+        f"LEFT JOIN txn m ON m.id = r.matched_txn_id WHERE {where} ORDER BY {order}",
         args,
     ).fetchall()
     return [
@@ -256,15 +265,37 @@ def _select(
             source,
             status,
             matched,
+            bool(pdf),
+            date.fromisoformat(matched_on[:10]) if matched_on else None,
         )
         for rid, txn_id, invoice_id, seller, amount, currency, bought, created, due, source,
-        status, matched in rows
+        status, matched, pdf, matched_on in rows
     ]  # fmt: skip
 
 
 def overdue(conn: sqlite3.Connection, today: date) -> list[Refund]:
     """Otwarte po terminie (w dniu terminu jeszcze nie)."""
-    return _select(conn, "status = 'open' AND due_on < ?", "due_on, id", (today.isoformat(),))
+    return _select(
+        conn, "r.status = 'open' AND r.due_on < ?", "r.due_on, r.id", (today.isoformat(),)
+    )
+
+
+def unpushed(conn: sqlite3.Connection, today: date) -> list[Refund]:
+    """Po terminie i jeszcze bez pusha."""
+    where = "r.status = 'open' AND r.due_on < ? AND r.pushed_on IS NULL"
+    return _select(conn, where, "r.due_on, r.id", (today.isoformat(),))
+
+
+def mark_pushed(conn: sqlite3.Connection, refund_id: int, today: date) -> None:
+    conn.execute(
+        "UPDATE refund_expect SET pushed_on = ? WHERE id = ?", (today.isoformat(), refund_id)
+    )
+
+
+def open_by_txn(conn: sqlite3.Connection) -> dict[int, Refund]:
+    """Otwarte oczekiwania zgłoszone przy płatności, po id transakcji."""
+    found = _select(conn, "r.status = 'open' AND r.txn_id IS NOT NULL", "r.id")
+    return {r.txn_id: r for r in found if r.txn_id is not None}
 
 
 def close(conn: sqlite3.Connection, refund_id: int) -> None:
@@ -278,4 +309,4 @@ def close(conn: sqlite3.Connection, refund_id: int) -> None:
 
 def listing(conn: sqlite3.Connection) -> list[Refund]:
     """Wszystkie, otwarte najpierw, od najbliższego terminu."""
-    return _select(conn, "1", "status != 'open', due_on, id")
+    return _select(conn, "1", "r.status != 'open', r.due_on, r.id")

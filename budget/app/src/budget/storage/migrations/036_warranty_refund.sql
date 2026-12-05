@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS refund_expect (
     due_on TEXT NOT NULL,
     source TEXT NOT NULL CHECK (source IN ('manual', 'correction')),
     status TEXT NOT NULL CHECK (status IN ('open', 'matched', 'closed')),
-    matched_txn_id INTEGER UNIQUE REFERENCES txn (id) ON DELETE SET NULL
+    matched_txn_id INTEGER UNIQUE REFERENCES txn (id) ON DELETE SET NULL,
+    pushed_on TEXT                  -- dzień wysłanego pusha o zaległości
 );
 -- jedno otwarte oczekiwanie na zakup
 CREATE UNIQUE INDEX IF NOT EXISTS refund_expect_open ON refund_expect (txn_id)

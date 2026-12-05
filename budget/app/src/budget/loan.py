@@ -18,6 +18,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from budget import money
 from budget.recurring import series as S
+from budget.spending import shift_months
 from budget.storage.db import now_iso
 
 ZERO = money.ZERO
@@ -222,18 +223,13 @@ def payment_dates(after: date, last: date, payment_day: int) -> list[date]:
     return out
 
 
-def _shift(d: date, months: int) -> date:
-    y, m = divmod(d.year * 12 + d.month - 1 + months, 12)
-    return d.replace(year=y, month=m + 1, day=min(d.day, calendar.monthrange(y, m + 1)[1]))
-
-
 def resets(anchor: date, today: date) -> tuple[date, date]:
     """Ostatnia zmiana oprocentowania (najpóźniej `today`) i następna; cykl co `RESET_MONTHS` od
     `anchor`, więc wystarczy znać jedną datę zmiany."""
     k = ((today.year - anchor.year) * 12 + today.month - anchor.month) // RESET_MONTHS
-    if _shift(anchor, k * RESET_MONTHS) > today:
+    if shift_months(anchor, k * RESET_MONTHS) > today:
         k -= 1
-    return _shift(anchor, k * RESET_MONTHS), _shift(anchor, (k + 1) * RESET_MONTHS)
+    return shift_months(anchor, k * RESET_MONTHS), shift_months(anchor, (k + 1) * RESET_MONTHS)
 
 
 def _days360(a: date, b: date) -> int:

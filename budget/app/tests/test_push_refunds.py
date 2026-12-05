@@ -11,8 +11,7 @@ import pytest
 
 from budget import inbox, refunds
 from budget.ha_client import HAError
-from budget.service import REFUNDS_PUSHED_KEY, Service
-from budget.storage import db
+from budget.service import Service
 
 from .test_alerts import NOW, FakeHA, _error_cards, _push_service, _txn
 from .test_categorize_engine import add
@@ -37,6 +36,13 @@ def _refund(service: Service, merchant: str = "Sklep X", due: date = date(2026, 
     return refunds.expect(service.conn, txn_id, None, date(2026, 9, 2), due)
 
 
+def _pushed(service: Service) -> list[int]:
+    rows = service.conn.execute(
+        "SELECT id FROM refund_expect WHERE pushed_on IS NOT NULL ORDER BY id"
+    )
+    return [r[0] for r in rows]
+
+
 def _titles(ha: FakeHA) -> list[str]:
     return [s[1].split(",")[0] for s in ha.sent]
 
@@ -59,7 +65,7 @@ async def test_overdue_refund_pushed_once(
         "clickAction": "/app/x_budget/faktury/zwroty",
         "url": "/app/x_budget/faktury/zwroty",
     }
-    assert db.kv_get(service.conn, REFUNDS_PUSHED_KEY) == [refund_id]
+    assert _pushed(service) == [refund_id]
 
 
 async def test_not_yet_overdue_is_not_pushed(
@@ -82,7 +88,7 @@ async def test_no_option_no_refund_push(service: Service, monkeypatch: pytest.Mo
     await service.push_alerts()
 
     assert ha.sent == []
-    assert db.kv_get(service.conn, REFUNDS_PUSHED_KEY) is None
+    assert _pushed(service) == []
 
 
 async def test_alerts_go_before_refunds(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,11 +131,11 @@ async def test_http_error_goes_to_next_and_retries(
     await service.push_alerts()
 
     assert _titles(ha) == ["Brak zwrotu: Sklep B"]
-    assert db.kv_get(service.conn, REFUNDS_PUSHED_KEY) == [second]
+    assert _pushed(service) == [second]
     assert _error_cards(service) == []  # ostatnia wysyłka udana, jak przy alertach
     await service.push_alerts()
     assert _titles(ha) == ["Brak zwrotu: Sklep B", "Brak zwrotu: Sklep A"]
-    assert db.kv_get(service.conn, REFUNDS_PUSHED_KEY) == sorted([first, second])
+    assert _pushed(service) == sorted([first, second])
 
 
 async def test_failed_refund_push_leaves_error_card(
@@ -143,7 +149,7 @@ async def test_failed_refund_push_leaves_error_card(
 
     (card,) = _error_cards(service)
     assert "notify.osoba" in card.detail
-    assert db.kv_get(service.conn, REFUNDS_PUSHED_KEY) is None
+    assert _pushed(service) == []
     await service.push_alerts()
     assert len(ha.sent) == 1
     assert _error_cards(service) == []
@@ -191,25 +197,6 @@ async def test_read_timeout_counts_as_sent_and_stops(
     await service.push_alerts()
     assert len(ha.sent) == 2 + with_alert
     assert len({s[1] for s in ha.sent}) == len(ha.sent)
-
-
-async def test_pushed_ids_pruned_to_still_overdue(
-    service: Service, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ha = FakeHA()
-    _setup(service, monkeypatch, ha)
-    first = _refund(service, "Sklep A")
-    second = _refund(service, "Sklep B")
-    await service.push_alerts()
-    refunds.close(service.conn, first)
-
-    await service.push_alerts()
-
-    assert db.kv_get(service.conn, REFUNDS_PUSHED_KEY) == [second]
-    refunds.close(service.conn, second)
-    await service.push_alerts()
-    assert db.kv_get(service.conn, REFUNDS_PUSHED_KEY) is None
-    assert len(ha.sent) == 2
 
 
 async def test_parallel_refresh_pushes_refund_once(

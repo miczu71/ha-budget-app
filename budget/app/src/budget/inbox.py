@@ -720,7 +720,7 @@ def invoice_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> 
 
 def warranty_proposals(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
     """Propozycje gwarancji z faktur czekające na decyzję (M40 E2)."""
-    count = sum(w.status == "proposed" for w in warranty.listing(conn))
+    count = warranty.proposed_count(conn)
     if not count:
         return []
     return [

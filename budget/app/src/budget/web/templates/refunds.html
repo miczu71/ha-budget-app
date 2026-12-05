@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import pdf_link %}
 {% macro correction_note(r) -%}
-{% if r.source == "correction" %} · z korekty{% if r.invoice_id in pdfs %} · <a class="tap" href="{{ base }}/faktury/{{ r.invoice_id }}/pdf" target="_blank" rel="noopener">PDF</a>{% endif %}{% endif %}
+{% if r.source == "correction" %} · z korekty{% if r.has_pdf %} · {{ pdf_link(base, r.invoice_id) }}{% endif %}{% endif %}
 {%- endmacro %}
 {% block content %}
 <h1>Zwroty</h1>
@@ -38,7 +39,7 @@
     {% for r in matched %}
     <li class="series-item">
       <strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }}
-      {% if inflow_days.get(r.matched_txn_id) %}· <a class="tap" href="{{ base }}/transactions?date_from={{ inflow_days[r.matched_txn_id] }}&amp;date_to={{ inflow_days[r.matched_txn_id] }}">wpływ {{ inflow_days[r.matched_txn_id] | pldate }}</a>{% endif %}{{ correction_note(r) }}
+      {% if r.matched_on %}{% set day = r.matched_on.isoformat() %}· <a class="tap" href="{{ base }}/transactions?date_from={{ day }}&amp;date_to={{ day }}">wpływ {{ day | pldate }}</a>{% endif %}{{ correction_note(r) }}
     </li>
     {% endfor %}
   </ul>

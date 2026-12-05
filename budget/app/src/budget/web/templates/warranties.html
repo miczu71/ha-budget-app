@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import pdf_link %}
 {% block content %}
 <h1>Gwarancje</h1>
 {% include "_invoice_tabs.html" %}
@@ -11,7 +12,7 @@
     {% for w in proposed %}
     <li class="series-item">
       <p class="m40-title">{{ w.item }}</p>
-      <p class="small muted">{{ w.amount | money("PLN") }} · zakup {{ (w.bought_on.isoformat() if w.bought_on) | pldate }}{% if w.has_pdf %} · <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}</p>
+      <p class="small muted">{{ w.amount | money("PLN") }} · zakup {{ (w.bought_on.isoformat() if w.bought_on) | pldate }}{% if w.has_pdf %} · {{ pdf_link(base, w.invoice_id, "PDF faktury") }}{% endif %}</p>
       <div class="m40-actions">
         <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/accept">
           <label>miesięcy<input type="number" name="months" value="24" min="1" max="240" required></label>
@@ -37,7 +38,7 @@
     {% for w in active %}
     <li class="series-item">
       <p class="m40-title">{{ w.item }}</p>
-      <p class="small muted">do {{ (w.ends_on.isoformat() if w.ends_on) | pldate }} · {{ w.amount | money("PLN") }}{% if w.has_pdf %} · <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}</p>
+      <p class="small muted">do {{ (w.ends_on.isoformat() if w.ends_on) | pldate }} · {{ w.amount | money("PLN") }}{% if w.has_pdf %} · {{ pdf_link(base, w.invoice_id, "PDF faktury") }}{% endif %}</p>
       <details class="offer-more">
         <summary>zmień albo usuń</summary>
         <div class="m40-actions">

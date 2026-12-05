@@ -86,6 +86,7 @@ def create_app(service: Service, *, dev: bool = False) -> FastAPI:
                 steps, (time.perf_counter() - began) * 1000
             )
         if request.method == "POST" and response.status_code < 400:
+            panel.service.link_extras()  # gwarancje i zwroty po zmianie księgi lub faktur
             panel.service.refresh_soon()  # encje Flex po zapisie kwoty, grupy, kategorii
         if request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"

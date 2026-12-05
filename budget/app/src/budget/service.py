@@ -61,7 +61,6 @@ from budget.sync_service import SyncResult
 log = logging.getLogger(__name__)
 PAYDAY_PUSH_DAYS = 3  # wypłata wykryta przy synchronizacji bywa o dzień spóźniona
 PUSHED_KEY = "alerts_pushed"  # kv (M39 E2): {str(txn_id): data transakcji ISO} wysłanych pushy
-REFUNDS_PUSHED_KEY = "refunds_pushed"  # kv (M40 E2): id zaległych zwrotów z wysłanym pushem
 
 SESSION_CHECK_EVERY = timedelta(hours=6)
 REFRESH_DEBOUNCE = 2.0  # s — seria zapisów w panelu = jedno odświeżenie encji
@@ -385,25 +384,10 @@ class Service:
                 what = f"Alert wydatku ({a.kind}, transakcja {txn_id})"
                 yield inbox.alert_item(a, minimum), what, partial(self._mark_pushed, [a], today)
 
-    def _refunds_pushed(self) -> set[int]:
-        return set(db.kv_get(self.conn, REFUNDS_PUSHED_KEY) or [])
-
-    def _set_refunds_pushed(self, ids: set[int]) -> None:
-        db.kv_set(self.conn, REFUNDS_PUSHED_KEY, sorted(ids) or None)
-
-    def _mark_refund_pushed(self, refund_id: int) -> None:
-        self._set_refunds_pushed(self._refunds_pushed() | {refund_id})
-
     def _refund_pushes(self, today: date) -> Iterator[Push]:
-        found = refunds.overdue(self.conn, today)
-        pushed = self._refunds_pushed()
-        still = pushed & {r.id for r in found}
-        if still != pushed:  # zapis unieważnia migawkę
-            self._set_refunds_pushed(still)
-        for r in found:
-            if r.id not in still:
-                what = f"Zaległy zwrot {r.id}"
-                yield inbox.refund_item(r), what, partial(self._mark_refund_pushed, r.id)
+        for r in refunds.unpushed(self.conn, today):
+            mark = partial(refunds.mark_pushed, self.conn, r.id, today)
+            yield inbox.refund_item(r), f"Zaległy zwrot {r.id}", mark
 
     async def push_alerts(self) -> None:
         """Push o dużym wydatku i podwójnym obciążeniu (M39 E2), potem o zaległych zwrotach

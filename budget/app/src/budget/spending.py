@@ -11,6 +11,7 @@ Zasady liczenia (`docs/PLAN_M4a.md`):
 
 from __future__ import annotations
 
+import calendar
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
@@ -105,6 +106,12 @@ class MonthTotals:
 
 def month_start(d: date) -> date:
     return d.replace(day=1)
+
+
+def shift_months(d: date, n: int) -> date:
+    """Ten sam dzień za `n` miesięcy, przycięty do końca miesiąca."""
+    y, m = divmod(d.year * 12 + d.month - 1 + n, 12)
+    return date(y, m + 1, min(d.day, calendar.monthrange(y, m + 1)[1]))
 
 
 def add_months(d: date, n: int) -> date:

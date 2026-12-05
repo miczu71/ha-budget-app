@@ -123,7 +123,6 @@ def router(panel: Panel) -> APIRouter:
                 warranty.accept(conn, warranty_id, _months(months))
         except WarrantyError as exc:
             return panel.redirect(request, "/faktury/gwarancje", str(exc), "error")
-        panel.service.refresh_soon()
         return panel.redirect(request, "/faktury/gwarancje", "Zapisano gwarancję.")
 
     @r.post("/faktury/gwarancje/{warranty_id:int}/reject")
@@ -133,35 +132,15 @@ def router(panel: Panel) -> APIRouter:
                 warranty.reject(conn, warranty_id)
         except WarrantyError as exc:
             return panel.redirect(request, "/faktury/gwarancje", str(exc), "error")
-        panel.service.refresh_soon()
         return panel.redirect(request, "/faktury/gwarancje", "Usunięto gwarancję.")
 
     @r.get("/faktury/zwroty", response_class=HTMLResponse)
     async def refund_list(request: Request) -> HTMLResponse:
-        rows = refunds.listing(conn)
-        inflow_days: dict[int, str] = {}  # dzień wpływu dopasowanego zwrotu (link do transakcji)
-        for r in rows:
-            if r.matched_txn_id is not None:
-                found = conn.execute(
-                    "SELECT coalesce(tx_date, booking_date) FROM txn WHERE id = ?",
-                    (r.matched_txn_id,),
-                ).fetchone()
-                if found is not None:
-                    inflow_days[r.matched_txn_id] = str(found[0])[:10]
-        pdfs = {
-            int(i)
-            for (i,) in conn.execute(
-                "SELECT id FROM invoice WHERE coalesce(pdf, '') != '' "
-                "AND id IN (SELECT invoice_id FROM refund_expect)"
-            )
-        }
         return panel.render(
             request,
             "refunds.html",
             tab="refunds",
-            rows=rows,
-            inflow_days=inflow_days,
-            pdfs=pdfs,
+            rows=refunds.listing(conn),
             today=service.now().date(),
         )
 
@@ -172,7 +151,6 @@ def router(panel: Panel) -> APIRouter:
                 refunds.close(conn, refund_id)
         except RefundError as exc:
             return panel.redirect(request, "/faktury/zwroty", str(exc), "error")
-        panel.service.refresh_soon()
         return panel.redirect(request, "/faktury/zwroty", "Zamknięto oczekiwanie zwrotu.")
 
     @r.get("/faktury/{invoice_id:int}/pdf")

@@ -207,3 +207,36 @@ def test_invoice_link_and_rejects_move_to_api_successor(
     assert links == [(new, own, "auto") if successor_has_own else (new, linked, "chosen")]
     rejects = [tuple(r) for r in conn.execute("SELECT * FROM txn_invoice_reject")]
     assert rejects == [(new, rejected)]
+
+
+def test_warranty_and_refunds_move_to_api_successor(
+    conn: sqlite3.Connection, accounts: tuple[int, int]
+) -> None:
+    cur, _ = accounts
+    data = csv_bytes(
+        cur_row("2026-09-10", "ZAKUP - FIZ. UŻYCIE KARTY", "ZAKUP X", "-20.00", "80.00"),
+        cur_row("2026-09-01", "PRZELEW PRZYCHODZĄCY", "WPŁATA", "100.00", "100.00"),
+    )
+    ledger.ingest_csv(conn, data)
+    old = conn.execute("SELECT id FROM txn WHERE amount = '-20.00'").fetchone()[0]
+    inflow = conn.execute("SELECT id FROM txn WHERE amount = '100.00'").fetchone()[0]
+    conn.execute(
+        "INSERT INTO warranty (txn_id, invoice_id, position, item, amount, status) "
+        "VALUES (?, ?, -1, 'Rzecz', '20.00', 'active')",
+        (old, _invoice_id(conn, "FV/TEST/1/26")),
+    )
+    for txn_id, matched, status in ((old, None, "open"), (None, old, "matched")):
+        conn.execute(
+            "INSERT INTO refund_expect (txn_id, matched_txn_id, amount, currency, created_on, "
+            "due_on, source, status) VALUES (?, ?, '20.00', 'PLN', '2026-09-11', '2026-09-25', "
+            "'manual', ?)",
+            (txn_id, matched, status),
+        )
+
+    api(conn, cur, [tx("R|1", "2026-09-10", "-20.00", "ZAKUP X")])
+
+    new = conn.execute("SELECT id FROM txn WHERE source = 'eb'").fetchone()[0]
+    assert new not in (old, inflow)
+    assert [r[0] for r in conn.execute("SELECT txn_id FROM warranty")] == [new]
+    rows = conn.execute("SELECT txn_id, matched_txn_id FROM refund_expect ORDER BY id")
+    assert [tuple(r) for r in rows] == [(new, None), (None, new)]
