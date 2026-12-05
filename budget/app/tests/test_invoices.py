@@ -286,6 +286,8 @@ def test_store_adds(conn: sqlite3.Connection, clock_iso: list[str]) -> None:
         "seller_nip": None,
         "currency": "PLN",
         "needs_review": 0,
+        "kind": "faktura",
+        "corrects": None,
     }
     assert (second["source"], second["gross"]) == ("beta", "15.00")
 
@@ -397,7 +399,7 @@ def test_delete_invoice_removes_positions(conn: sqlite3.Connection) -> None:
 def test_migration_035_keeps_existing_invoices(conn: sqlite3.Connection) -> None:
     _store(conn, _invoice())
     conn.execute("DROP TABLE invoice_item")  # stan sprzed migracji 035
-    for column in ("seller", "seller_nip", "currency", "needs_review"):
+    for column in ("seller", "seller_nip", "currency", "needs_review", "kind", "corrects"):
         conn.execute(f"ALTER TABLE invoice DROP COLUMN {column}")
     conn.execute("PRAGMA user_version = 34")
     assert db.migrate(conn) >= 35
@@ -409,6 +411,36 @@ def test_migration_035_keeps_existing_invoices(conn: sqlite3.Connection) -> None
         0,
     )
     assert _item_rows(conn) == []
+
+
+# --- korekta (M40 E3) -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("over", "kind", "corrects"),
+    [
+        ({}, "faktura", None),
+        ({"rodzaj": "faktura"}, "faktura", None),
+        ({"rodzaj": "inne", "koryguje": 5}, "faktura", None),
+        ({"rodzaj": "korekta", "koryguje": None}, "korekta", None),
+        ({"rodzaj": "korekta", "koryguje": " F/TEST/0/26 "}, "korekta", "F/TEST/0/26"),
+    ],
+)
+def test_load_correction(
+    tmp_path: Path, over: dict[str, Any], kind: str, corrects: str | None
+) -> None:
+    _write(tmp_path, "alfa", [_item(**over)])
+    (found,) = invoices.load(tmp_path)
+    assert (found.kind, found.corrects) == (kind, corrects)
+
+
+def test_store_correction_and_change(conn: sqlite3.Connection) -> None:
+    _store(conn, _invoice())
+    changed = _invoice(kind="korekta", corrects="F/TEST/0/26")
+    assert _store(conn, changed) == invoices.StoreResult(added=0, updated=1)
+    (row,) = _rows(conn)
+    assert (row["kind"], row["corrects"]) == ("korekta", "F/TEST/0/26")
+    assert _store(conn, changed) == invoices.StoreResult(added=0, updated=0)
 
 
 # --- faktura nieobecna w pliku źródła -------------------------------------------------------

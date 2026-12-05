@@ -234,17 +234,23 @@ class Service:
     # --- gwarancje i zwroty (M40) -------------------------------------------------------------
 
     def link_extras(self) -> None:
-        """Propozycje gwarancji i dopasowanie oczekiwanych zwrotów; błąd nie zatrzymuje
+        """Propozycje gwarancji, oczekiwania z korekt i dopasowanie zwrotów; błąd nie zatrzymuje
         synchronizacji."""
         try:
             with ledger.transaction(self.conn):
                 proposed = warranty.propose(self.conn)
+                corrected = refunds.from_corrections(self.conn, self.now().date())
                 matched = refunds.match(self.conn)
         except Exception:
             log.exception("Błąd gwarancji i zwrotów")
             return
-        if proposed or matched:
-            log.info("Gwarancje: %d propozycji; zwroty: %d dopasowanych", proposed, matched)
+        if proposed or corrected or matched:
+            log.info(
+                "Gwarancje: %d propozycji; zwroty z korekt: %d, dopasowanych: %d",
+                proposed,
+                corrected,
+                matched,
+            )
 
     # --- płatności cykliczne (M5b) ------------------------------------------------------------
 

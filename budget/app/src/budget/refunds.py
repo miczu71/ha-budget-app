@@ -1,4 +1,5 @@
-"""Oczekiwane zwroty (M40): zgłoszenie przy wydatku, dopasowanie wpływu, po terminie.
+"""Oczekiwane zwroty (M40): zgłoszenie przy wydatku albo z faktury korygującej, dopasowanie wpływu,
+po terminie.
 
 Transakcję otwiera wołający.
 """
@@ -16,6 +17,7 @@ from budget.categorize.merchants import words
 DUE_AFTER = timedelta(days=14)  # domyślny termin od dziś
 LATE = timedelta(days=30)  # wpływ po terminie jeszcze się liczy
 TOLERANCE = Decimal("1.00")
+CORRECTION_AGE = timedelta(days=60)  # starsze korekty nie tworzą oczekiwań
 MIN_WORD = 3
 # ponad `invoice_link.GENERIC`: skróty i odmiany form firmy, które nie wskazują sprzedawcy
 _GENERIC_WORDS = "PPHU PPH PHU PHUP PUH FHU FHUP ZOO SPZOO HANDLOWA HANDLOWY USLUGOWA USLUGOWO"
@@ -78,6 +80,108 @@ def expect(
         (txn_id, seller, money.fmt(amount), currency, day, today.isoformat(), due_on.isoformat()),
     )
     return int(cursor.lastrowid or 0)
+
+
+@dataclass(frozen=True)
+class _Purchase:
+    """Zakup, którego dotyczy korekta."""
+
+    txn_id: int | None = None
+    merchant: str | None = None
+    bought_on: str | None = None
+
+
+def _purchase(
+    conn: sqlite3.Connection, source: str, corrects: str | None, nip: str | None
+) -> _Purchase:
+    """Zakup z faktury pierwotnej tego samego źródła: numer jak `corrects` (także z dopiskiem
+    w nawiasie), zgodny NIP, gdy mają go obie. Brak albo więcej niż jedna = pusty."""
+    if corrects is None:
+        return _Purchase()
+    suffixed = f"{corrects} ("
+    found = conn.execute(
+        "SELECT id, issued_on FROM invoice WHERE source = ? AND kind = 'faktura' "
+        "AND (number = ? OR substr(number, 1, ?) = ?) "
+        "AND (? IS NULL OR seller_nip IS NULL OR seller_nip = ?)",
+        (source, corrects, len(suffixed), suffixed, nip, nip),
+    ).fetchall()
+    if len(found) != 1:
+        return _Purchase()
+    invoice_id, issued_on = found[0]
+    paid = conn.execute(
+        "SELECT t.id, t.merchant, coalesce(t.tx_date, t.booking_date) "
+        "FROM txn_invoice l JOIN txn t ON t.id = l.txn_id WHERE l.invoice_id = ?",
+        (invoice_id,),
+    ).fetchone()
+    return _Purchase(*paid) if paid else _Purchase(bought_on=issued_on)
+
+
+def _adopt(
+    conn: sqlite3.Connection, txn_id: int, invoice_id: int, amount: Decimal, currency: str
+) -> bool:
+    """Oczekiwanie w tej walucie zgłoszone już przy płatności (otwarte albo dopasowane na tę
+    kwotę) przejmuje korektę."""
+    rows = conn.execute(
+        "SELECT id, amount, status FROM refund_expect WHERE txn_id = ? AND invoice_id IS NULL "
+        "AND currency = ? AND status IN ('open', 'matched') ORDER BY status != 'open', id",
+        (txn_id, currency),
+    ).fetchall()
+    found = next(
+        (
+            refund_id
+            for refund_id, expected, status in rows
+            if status == "open" or abs(Decimal(expected) - amount) <= TOLERANCE
+        ),
+        None,
+    )
+    if found is None:
+        return False
+    conn.execute("UPDATE refund_expect SET invoice_id = ? WHERE id = ?", (invoice_id, found))
+    return True
+
+
+def from_corrections(conn: sqlite3.Connection, today: date) -> int:
+    """Oczekiwania zwrotów z faktur korygujących, które nie mają jeszcze żadnego (zamknięte nie
+    wraca). Zwraca liczbę nowych."""
+    corrections = conn.execute(
+        "SELECT id, source, corrects, seller, seller_nip, amount, currency, issued_on "
+        "FROM invoice WHERE kind = 'korekta' AND currency != '' "
+        "AND (issued_on IS NULL OR issued_on >= ?) "
+        "AND id NOT IN (SELECT invoice_id FROM refund_expect WHERE invoice_id IS NOT NULL) "
+        "ORDER BY issued_on, id",
+        ((today - CORRECTION_AGE).isoformat(),),
+    ).fetchall()
+    added = 0
+    for invoice_id, source, corrects, seller, nip, total, currency, issued_on in corrections:
+        amount = Decimal(total)
+        if amount <= 0:
+            continue
+        bought = _purchase(conn, source, corrects, nip)
+        txn_id = bought.txn_id
+        if txn_id is not None:
+            if _adopt(conn, txn_id, invoice_id, amount, currency):
+                continue
+            if conn.execute(
+                "SELECT 1 FROM refund_expect WHERE txn_id = ? AND status = 'open'", (txn_id,)
+            ).fetchone():
+                txn_id = None  # jedno otwarte na zakup: zajęte przez inną korektę
+        conn.execute(
+            "INSERT INTO refund_expect (txn_id, invoice_id, seller, amount, currency, bought_on, "
+            "created_on, due_on, source, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'correction', 'open')",
+            (
+                txn_id,
+                invoice_id,
+                bought.merchant or seller,
+                money.fmt(amount),
+                currency,
+                bought.bought_on or issued_on,
+                today.isoformat(),
+                (today + DUE_AFTER).isoformat(),
+            ),
+        )
+        added += 1
+    return added
 
 
 def _seller_key(name: str | None) -> str | None:

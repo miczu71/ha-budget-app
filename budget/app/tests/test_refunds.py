@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 
-from budget import refunds
+from budget import invoices, ledger, refunds
 
 from .test_categorize_engine import add, conn
 
@@ -285,3 +285,230 @@ def test_listing_open_first(conn: sqlite3.Connection) -> None:
     refunds.close(conn, closed)
     opened = expect(conn, spend(conn, day="2026-09-11"), due=date(2026, 9, 30))
     assert [r.id for r in refunds.listing(conn)] == [opened, closed]
+
+
+# --- from_corrections (M40 E3) --------------------------------------------------------------
+
+ORIGINAL, CORRECTION = "FV/TEST/1/26", "KOR/TEST/1/26"
+
+
+def invoice(
+    conn: sqlite3.Connection,
+    number: str = CORRECTION,
+    amount: str = "100.00",
+    *,
+    kind: str = "korekta",
+    corrects: str | None = ORIGINAL,
+    source: str = "poczta",
+    issued: str | None = "2026-09-12",
+    nip: str | None = None,
+    seller: str | None = SHOP,
+    currency: str = "PLN",
+) -> int:
+    item = invoices.Invoice(
+        source=source,
+        number=number,
+        issued_on=issued,
+        due_on=None,
+        amount=Decimal(amount),
+        due_amount=Decimal(amount),
+        gross=None,
+        status="oplacona",
+        period_from=None,
+        period_to=None,
+        pdf=None,
+        seller=seller,
+        seller_nip=nip,
+        currency=currency,
+        kind=kind,
+        corrects=corrects if kind == "korekta" else None,
+    )
+    with ledger.transaction(conn):
+        invoices.store(conn, [item])
+    row = conn.execute(
+        "SELECT id FROM invoice WHERE source = ? AND number = ?", (source, number)
+    ).fetchone()
+    return int(row[0])
+
+
+def original(conn: sqlite3.Connection, number: str = ORIGINAL, **over: object) -> int:
+    fields: dict[str, object] = {"kind": "faktura", "issued": "2026-09-01", **over}
+    return invoice(conn, number, "500.00", **fields)  # type: ignore[arg-type]
+
+
+def paid(conn: sqlite3.Connection, invoice_id: int, **extra: object) -> int:
+    txn_id = spend(conn, "-500.00", day="2026-09-03", **extra)  # type: ignore[arg-type]
+    conn.execute("INSERT INTO txn_invoice VALUES (?, ?, 'auto')", (txn_id, invoice_id))
+    return txn_id
+
+
+def corrected(conn: sqlite3.Connection, today: date = TODAY) -> int:
+    with ledger.transaction(conn):
+        return refunds.from_corrections(conn, today)
+
+
+def test_correction_of_paid_invoice(conn: sqlite3.Connection) -> None:
+    txn_id = paid(conn, original(conn), merchant="Sklep Alfa Miasto A")
+    correction = invoice(conn, seller="Alfa sp. z o.o.")
+    assert corrected(conn) == 1
+    got = only(conn)
+    assert got == refunds.Refund(
+        id=got.id,
+        txn_id=txn_id,
+        invoice_id=correction,
+        seller="Sklep Alfa Miasto A",
+        amount=Decimal("100.00"),
+        currency="PLN",
+        bought_on=date(2026, 9, 3),
+        created_on=TODAY,
+        due_on=date(2026, 9, 29),
+        source="correction",
+        status="open",
+        matched_txn_id=None,
+    )
+
+
+@pytest.mark.parametrize(("issued", "bought"), [("2026-09-01", 1), (None, 12)])
+def test_correction_of_unpaid_invoice(
+    conn: sqlite3.Connection, issued: str | None, bought: int
+) -> None:
+    original(conn, issued=issued)
+    invoice(conn)
+    assert corrected(conn) == 1
+    got = only(conn)
+    assert (got.txn_id, got.seller, got.bought_on) == (None, SHOP, date(2026, 9, bought))
+
+
+@pytest.mark.parametrize("corrects", [None, "FV/TEST/9/26"])
+def test_correction_without_original(conn: sqlite3.Connection, corrects: str | None) -> None:
+    paid(conn, original(conn))
+    invoice(conn, corrects=corrects)
+    assert corrected(conn) == 1
+    got = only(conn)
+    assert (got.txn_id, got.bought_on) == (None, date(2026, 9, 12))
+
+
+@pytest.mark.parametrize(
+    ("number", "over", "found"),
+    [
+        (f"{ORIGINAL} (0000000000)", {}, True),
+        (f"{ORIGINAL}0", {}, False),
+        (f"{ORIGINAL}/A (x)", {}, False),
+        (ORIGINAL, {"source": "alfa"}, False),
+        (ORIGINAL, {"nip": "1111111111"}, False),
+        (ORIGINAL, {"nip": None}, True),
+        (ORIGINAL, {"kind": "korekta", "corrects": None, "issued": "2026-01-01"}, False),
+    ],
+)
+def test_correction_original_lookup(
+    conn: sqlite3.Connection, number: str, over: dict[str, object], found: bool
+) -> None:
+    txn_id = paid(conn, original(conn, number, **{"nip": "0000000000", **over}))
+    invoice(conn, nip="0000000000")
+    assert corrected(conn) == 1
+    assert only(conn).txn_id == (txn_id if found else None)
+
+
+def test_correction_two_originals_means_none(conn: sqlite3.Connection) -> None:
+    paid(conn, original(conn))
+    original(conn, f"{ORIGINAL} (Sklep Y)")
+    invoice(conn)
+    assert corrected(conn) == 1
+    assert only(conn).txn_id is None
+
+
+def test_correction_second_run_and_closed_never_return(conn: sqlite3.Connection) -> None:
+    invoice(conn)
+    assert corrected(conn) == 1
+    assert corrected(conn) == 0
+    refunds.close(conn, only(conn).id)
+    assert corrected(conn) == 0
+    assert only(conn).status == "closed"
+
+
+@pytest.mark.parametrize(
+    ("over", "added"),
+    [
+        ({"issued": "2026-07-17"}, 1),  # 60 dni przed 15.09
+        ({"issued": "2026-07-16"}, 0),
+        ({"issued": None}, 1),
+        ({"amount": "0"}, 0),
+        ({"amount": "-5.00"}, 0),
+        ({"currency": ""}, 0),
+        ({"kind": "faktura"}, 0),
+    ],
+)
+def test_correction_eligibility(
+    conn: sqlite3.Connection, over: dict[str, object], added: int
+) -> None:
+    invoice(conn, **over)  # type: ignore[arg-type]
+    assert corrected(conn) == added
+    assert len(refunds.listing(conn)) == added
+
+
+@pytest.mark.parametrize("amount", [None, "10.00"])
+def test_open_manual_expectation_takes_correction(
+    conn: sqlite3.Connection, amount: str | None
+) -> None:
+    txn_id = paid(conn, original(conn))
+    refund_id = expect(conn, txn_id, amount)
+    correction = invoice(conn)
+    assert corrected(conn) == 0
+    got = only(conn)
+    assert (got.id, got.invoice_id, got.source, got.status) == (
+        refund_id,
+        correction,
+        "manual",
+        "open",
+    )
+    assert got.amount == Decimal(amount or "500.00")
+    assert corrected(conn) == 0
+
+
+@pytest.mark.parametrize(("amount", "added"), [("101.00", 0), ("99.00", 0), ("101.01", 1)])
+def test_matched_manual_expectation(conn: sqlite3.Connection, amount: str, added: int) -> None:
+    txn_id = paid(conn, original(conn))
+    refund_id = expect(conn, txn_id, amount)
+    income(conn, amount)
+    assert refunds.match(conn) == 1
+    correction = invoice(conn)
+    assert corrected(conn) == added
+    got = {r.id: r.invoice_id for r in refunds.listing(conn)}
+    assert len(got) == 1 + added
+    assert got[refund_id] == (None if added else correction)
+
+
+def test_closed_manual_expectation_is_not_taken(conn: sqlite3.Connection) -> None:
+    txn_id = paid(conn, original(conn))
+    refunds.close(conn, expect(conn, txn_id, "100.00"))
+    invoice(conn)
+    assert corrected(conn) == 1
+    assert refunds.listing(conn)[0].txn_id == txn_id
+
+
+def test_second_correction_of_same_payment_has_no_transaction(conn: sqlite3.Connection) -> None:
+    txn_id = paid(conn, original(conn))
+    first = invoice(conn)
+    second = invoice(conn, "KOR/TEST/2/26", "30.00")
+    assert corrected(conn) == 2
+    got = {r.invoice_id: (r.txn_id, r.bought_on) for r in refunds.listing(conn)}
+    assert got == {first: (txn_id, date(2026, 9, 3)), second: (None, date(2026, 9, 3))}
+
+
+def test_correction_matches_earlier_inflow(conn: sqlite3.Connection) -> None:
+    paid(conn, original(conn))
+    income_id = income(conn, day="2026-09-05")  # po zakupie, przed korektą
+    invoice(conn)
+    assert corrected(conn) == 1
+    assert refunds.match(conn) == 1
+    assert only(conn).matched_txn_id == income_id
+
+
+def test_manual_expectation_in_other_currency_is_not_taken(conn: sqlite3.Connection) -> None:
+    txn_id = paid(conn, original(conn))
+    refund_id = expect(conn, txn_id, "100.00")
+    correction = invoice(conn, currency="EUR")
+    assert corrected(conn) == 1
+    got = {r.id: (r.invoice_id, r.txn_id) for r in refunds.listing(conn)}
+    assert got.pop(refund_id) == (None, txn_id)
+    assert list(got.values()) == [(correction, None)]

@@ -148,12 +148,20 @@ def router(panel: Panel) -> APIRouter:
                 ).fetchone()
                 if found is not None:
                     inflow_days[r.matched_txn_id] = str(found[0])[:10]
+        pdfs = {
+            int(i)
+            for (i,) in conn.execute(
+                "SELECT id FROM invoice WHERE coalesce(pdf, '') != '' "
+                "AND id IN (SELECT invoice_id FROM refund_expect)"
+            )
+        }
         return panel.render(
             request,
             "refunds.html",
             tab="refunds",
             rows=rows,
             inflow_days=inflow_days,
+            pdfs=pdfs,
             today=service.now().date(),
         )
 

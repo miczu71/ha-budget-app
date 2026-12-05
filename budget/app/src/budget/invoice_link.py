@@ -256,11 +256,11 @@ def _candidates(
 
 def _free(conn: sqlite3.Connection) -> list[Choice]:
     """Faktury do dopasowania: znane źródło albo poczta w znanej walucie, dodatnia kwota, bez
-    płatności; od najnowszej."""
+    płatności, bez korekt; od najnowszej."""
     rows = conn.execute(
         "SELECT id, source, number, issued_on, due_on, amount, seller, currency, needs_review "
         "FROM invoice WHERE id NOT IN (SELECT invoice_id FROM txn_invoice) "
-        "ORDER BY issued_on DESC, id DESC"
+        "AND kind != 'korekta' ORDER BY issued_on DESC, id DESC"
     )
     return [
         Choice(
@@ -283,13 +283,13 @@ def unpaid(conn: sqlite3.Connection) -> list[Bill]:
     """Faktury nieopłacone albo częściowo, z dodatnim „do zapłaty” (każde źródło poza pocztą),
     obecne w pliku źródła; od najstarszego terminu. Sam brak powiązania nie wystarcza. Połączona
     z płatnością zostaje tylko częściowo opłacona, gdy płatność jest mniejsza niż kwota faktury.
-    Tylko PLN: inna albo nieznana waluta nie może udawać złotych."""
+    Tylko PLN: inna albo nieznana waluta nie może udawać złotych. Korekty to nie należności."""
     rows = conn.execute(
         "SELECT i.id, i.source, i.due_on, i.due_amount, i.status, i.amount, t.amount "
         "FROM invoice i LEFT JOIN txn_invoice l ON l.invoice_id = i.id "
         "LEFT JOIN txn t ON t.id = l.txn_id "
         "WHERE i.status IN ('nieoplacona', 'czesciowo') AND i.missing_since IS NULL "
-        "AND i.currency = 'PLN' AND i.source != ? "
+        "AND i.currency = 'PLN' AND i.source != ? AND i.kind != 'korekta' "
         "ORDER BY i.due_on, i.id",
         (MAIL,),
     )

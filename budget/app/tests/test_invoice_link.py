@@ -39,6 +39,7 @@ def inv(
     seller: str | None = None,
     currency: str = "PLN",
     needs_review: bool = False,
+    kind: str = "faktura",
 ) -> int:
     invoice = invoices.Invoice(
         source=source,
@@ -55,6 +56,7 @@ def inv(
         seller=seller,
         currency=currency,
         needs_review=needs_review,
+        kind=kind,
     )
     with ledger.transaction(conn):
         invoices.store(conn, [invoice])
@@ -1702,3 +1704,21 @@ async def test_invoice_rates_empty_result_is_logged(
     mail(conn, currency="RSD")
     await fx.refresh_invoices(conn, TODAY, nothing)
     assert "RSD" in caplog.text
+
+
+# --- korekty (M40 E3) -----------------------------------------------------------------------
+
+
+def test_correction_never_links_to_expense(conn: sqlite3.Connection) -> None:
+    correction = inv(conn, kind="korekta")
+    txn_id = pay(conn, description=f"TAURON {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 0)
+    assert pairs(conn) == {}
+    assert invoice_link.choices(conn, txn_id) == []
+    with ledger.transaction(conn):
+        assert not invoice_link.choose(conn, txn_id, correction)
+
+
+def test_correction_is_not_unpaid(conn: sqlite3.Connection) -> None:
+    inv(conn, kind="korekta")
+    assert invoice_link.unpaid(conn) == []

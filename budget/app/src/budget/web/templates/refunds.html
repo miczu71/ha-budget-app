@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% macro correction_note(r) -%}
+{% if r.source == "correction" %} · z korekty{% if r.invoice_id in pdfs %} · <a class="tap" href="{{ base }}/faktury/{{ r.invoice_id }}/pdf" target="_blank" rel="noopener">PDF</a>{% endif %}{% endif %}
+{%- endmacro %}
 {% block content %}
 <h1>Zwroty</h1>
 {% include "_invoice_tabs.html" %}
@@ -15,7 +18,7 @@
     <li class="series-item m40-row">
       <div>
         <p class="m40-title">{{ r.seller or "bez nazwy" }} · {{ r.amount | money(r.currency) }}</p>
-        <p class="small muted">termin {{ r.due_on.isoformat() | pldate }}{% if r.due_on < today %} · <span class="neg">po terminie</span>{% endif %}</p>
+        <p class="small muted">termin {{ r.due_on.isoformat() | pldate }}{% if r.due_on < today %} · <span class="neg">po terminie</span>{% endif %}{{ correction_note(r) }}</p>
       </div>
       <form method="post" action="{{ base }}/faktury/zwroty/{{ r.id }}/close">
         <button type="submit" class="tap secondary" aria-label="Zamknij: {{ r.seller or 'bez nazwy' }}">Zamknij</button>
@@ -35,7 +38,7 @@
     {% for r in matched %}
     <li class="series-item">
       <strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }}
-      {% if inflow_days.get(r.matched_txn_id) %}· <a class="tap" href="{{ base }}/transactions?date_from={{ inflow_days[r.matched_txn_id] }}&amp;date_to={{ inflow_days[r.matched_txn_id] }}">wpływ {{ inflow_days[r.matched_txn_id] | pldate }}</a>{% endif %}
+      {% if inflow_days.get(r.matched_txn_id) %}· <a class="tap" href="{{ base }}/transactions?date_from={{ inflow_days[r.matched_txn_id] }}&amp;date_to={{ inflow_days[r.matched_txn_id] }}">wpływ {{ inflow_days[r.matched_txn_id] | pldate }}</a>{% endif %}{{ correction_note(r) }}
     </li>
     {% endfor %}
   </ul>
@@ -49,7 +52,7 @@
   {% if closed %}
   <ul class="series-list">
     {% for r in closed %}
-    <li class="series-item"><strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }} · termin {{ r.due_on.isoformat() | pldate }}</li>
+    <li class="series-item"><strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }} · termin {{ r.due_on.isoformat() | pldate }}{{ correction_note(r) }}</li>
     {% endfor %}
   </ul>
   {% else %}

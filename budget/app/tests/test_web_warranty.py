@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import date
 
 import httpx
 import pytest
 
-from budget import refunds, warranty
+from budget import ledger, refunds, warranty
 from budget.service import Service
 from budget.storage.db import now_iso
 
@@ -105,6 +106,31 @@ async def test_refund_past_due_is_error(client: httpx.AsyncClient, service: Serv
 
 async def test_refund_page_empty_state(client: httpx.AsyncClient) -> None:
     assert "Brak oczekiwanych zwrotów" in (await client.get("/faktury/zwroty")).text
+
+
+async def test_correction_on_invoices_and_refunds(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    correction = inv(service.conn, "KOR/TEST/1/26", kind="korekta", pdf="k.pdf")
+    service.conn.execute("UPDATE invoice SET corrects = 'FV/TEST/9/26'")
+    page = (await client.get("/faktury")).text
+    assert "korekta do FV/TEST/9/26" in page
+    with ledger.transaction(service.conn):
+        assert refunds.from_corrections(service.conn, date(2026, 9, 15)) == 1
+    (row,) = refunds.listing(service.conn)
+    assert row.txn_id is None
+    for status in ("open", "closed"):
+        service.conn.execute("UPDATE refund_expect SET status = ?", (status,))
+        page = (await client.get("/faktury/zwroty")).text
+        assert "z korekty" in page
+        assert f'href="{INGRESS}/faktury/{correction}/pdf"' in page
+
+
+async def test_plain_invoice_has_no_correction_label(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    inv(service.conn)
+    assert "korekta" not in (await client.get("/faktury")).text
 
 
 async def test_csv_import_runs_extras(

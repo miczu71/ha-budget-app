@@ -57,6 +57,8 @@ class Invoice:
     currency: str = "PLN"  # "" = nieznana
     needs_review: bool = False
     items: tuple[Item, ...] = ()  # tabela `invoice_item`
+    kind: str = "faktura"  # albo "korekta": `amount` = ile sprzedawca ma oddać
+    corrects: str | None = None  # numer faktury pierwotnej
 
 
 class Loaded(list[Invoice]):
@@ -146,6 +148,8 @@ def _invoice(source: str, item: Any) -> Invoice | None:
         currency=_currency(item.get("waluta", "PLN")),  # stare źródła nie mają klucza
         needs_review=item.get("do_sprawdzenia") is True,
         items=_items(item.get("pozycje")),
+        kind="korekta" if item.get("rodzaj") == "korekta" else "faktura",
+        corrects=_text(item.get("koryguje")),
     )
 
 

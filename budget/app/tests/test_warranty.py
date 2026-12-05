@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 
-from budget import invoice_link, invoices, ledger, warranty
+from budget import invoice_link, invoices, ledger, refunds, warranty
 from budget.service import Service
 
 from .test_categorize_engine import add, conn
@@ -31,6 +31,7 @@ def inv(
     currency: str = "PLN",
     seller: str | None = "Sklep X",
     pdf: str | None = None,
+    kind: str = "faktura",
 ) -> int:
     invoice = invoices.Invoice(
         source="poczta",
@@ -46,6 +47,7 @@ def inv(
         pdf=pdf,
         seller=seller,
         currency=currency,
+        kind=kind,
         items=tuple(invoices.Item(name, Decimal(value)) for name, value in items),
     )
     with ledger.transaction(conn):
@@ -370,6 +372,25 @@ def test_ending_only_active_sorted_by_end(conn: sqlite3.Connection) -> None:
     ]
 
 
+# --- korekty (M40 E3) -----------------------------------------------------------------------
+
+
+def test_propose_skips_linked_correction(conn: sqlite3.Connection) -> None:
+    bought(conn, inv(conn, kind="korekta"))
+    assert warranty.propose(conn) == 0
+    assert warranty.listing(conn) == []
+
+
+def test_propose_drops_proposal_when_invoice_becomes_correction(
+    conn: sqlite3.Connection,
+) -> None:
+    bought(conn, inv(conn))
+    assert warranty.propose(conn) == 1
+    inv(conn, kind="korekta")
+    warranty.propose(conn)
+    assert warranty.listing(conn) == []
+
+
 # --- Service.link_extras --------------------------------------------------------------------
 
 
@@ -385,6 +406,19 @@ def test_link_extras_proposes(service: Service) -> None:
     bought(service.conn, inv(service.conn))
     service.link_extras()
     assert len(warranty.listing(service.conn)) == 1
+
+
+def test_link_extras_expects_refund_from_correction(
+    service: Service, caplog: pytest.LogCaptureFixture
+) -> None:
+    _account(service.conn)
+    inv(service.conn, "KOR/TEST/1/26", kind="korekta")
+    service.now = lambda: datetime(2026, 9, 15, tzinfo=UTC)  # type: ignore[method-assign]
+    with caplog.at_level(logging.INFO):
+        service.link_extras()
+    (found,) = refunds.listing(service.conn)
+    assert (found.source, found.due_on) == ("correction", date(2026, 9, 29))
+    assert "z korekt: 1" in caplog.text
 
 
 def test_link_extras_error_is_only_logged(

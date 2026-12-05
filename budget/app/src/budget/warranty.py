@@ -40,15 +40,16 @@ class Warranty:
 
 
 def propose(conn: sqlite3.Connection) -> int:
-    """Nowe propozycje z faktur w złotych połączonych z płatnością w `CATEGORIES` (także częścią
-    podziału): pozycje od `THRESHOLD`, bez pozycji cała faktura. Propozycje, których płatność i
-    faktura przestały spełniać te warunki, znikają. Istniejące (też odrzucone) nie wracają. Gdy
-    faktura dostała pozycje, propozycja całości znika, a rozstrzygnięta całość (aktywna,
-    odrzucona) blokuje pozycje. Zwraca liczbę nowych."""
+    """Nowe propozycje z faktur w złotych (bez korekt) połączonych z płatnością w `CATEGORIES`
+    (także częścią podziału): pozycje od `THRESHOLD`, bez pozycji cała faktura. Propozycje,
+    których płatność i faktura przestały spełniać te warunki, znikają. Istniejące (też
+    odrzucone) nie wracają. Gdy faktura dostała pozycje, propozycja całości znika, a rozstrzygnięta
+    całość (aktywna, odrzucona) blokuje pozycje. Zwraca liczbę nowych."""
     marks = ",".join("?" * len(CATEGORIES))
     qualifying = (
         "FROM txn_invoice l JOIN txn t ON t.id = l.txn_id JOIN invoice i ON i.id = l.invoice_id "
-        f"WHERE i.currency = 'PLN' AND (t.category_id IN ({marks}) OR EXISTS "
+        f"WHERE i.currency = 'PLN' AND i.kind != 'korekta' "
+        f"AND (t.category_id IN ({marks}) OR EXISTS "
         f"(SELECT 1 FROM txn_split s WHERE s.txn_id = t.id AND s.category_id IN ({marks})))"
     )
     conn.execute(

@@ -35,7 +35,7 @@
     {% for i in rows %}
       <tr>
         <td class="inv-vendor"><span class="row-title">{{ i.seller or i.vendor }}</span></td>
-        <td class="inv-number">{{ i.number }}</td>
+        <td class="inv-number">{{ i.number }}{% if i.kind == "korekta" %}<br><span class="muted small">korekta{% if i.corrects %} do {{ i.corrects }}{% endif %}</span>{% endif %}</td>
         <td class="date inv-issued" data-label="wystawiona">{{ i.issued_on | pldate }}</td>
         <td class="date inv-due" data-label="termin">{{ i.due_on | pldate }}</td>
         <td class="num inv-amount">{{ i.amount | money(i.currency) }}{% if i.gross and i.gross != i.amount %}<br><span class="muted small">brutto {{ i.gross | money(i.currency) }}</span>{% endif %}{% if not i.currency %}<br><span class="muted small">waluta nieznana</span>{% endif %}</td>
