@@ -21,14 +21,15 @@ ubezpieczenie; rocznie i na m²).
 - Alerty liczą się tylko dla transakcji z datą od włączenia M39 (bez zalewu z historii).
 - Karta alertu żyje 14 dni; usunięcie z dzwonka jest trwałe (istniejące `inbox.delete`).
 - Push jest jednorazowy na transakcję (bez ponawiania co 24 h jak w `Notifier`); lista wysłanych w `kv`.
-- Podwójne obciążenie: ten sam sprzedawca i kwota w krótkim oknie; okno i kwota minimalna z pomiaru E0.
-  Pomijane: transakcje pasujące do potwierdzonej serii, transport/parkingi itp. wg wyniku E0.
+- Progi z E0 (`POMIAR_M39.md`): duży = powyżej p95 z historii i ≥ 500 zł (domyślne minimum); podwójne =
+  ten sam sprzedawca, konto i kwota w oknie 1 dnia, od 20 zł, bez gotówki. Pomijane: serie, skarbonki,
+  oszczędności, przelewy własne, raty, spłaty karty. Przewalutowanie nie jest osobną transakcją.
 - Nowy sprzedawca z zagranicy: poza zakresem.
 - Bez migracji bazy (stan w `kv`); kwota minimalna: pole w panelu.
 
 ## Etapy
 
-### E0 — pomiar progów (bez kodu produkcyjnego)
+### E0 — pomiar progów (bez kodu produkcyjnego) ✅ 2026-12-05
 Skrypt w scratchpadzie na kopii danych dev (tylko liczby na wyjściu, nic do repo poza podsumowaniem):
 ile kart na miesiąc dałby każdy wariant progu (p95 / mediana×k, kwoty minimalne) i okna podwójnego
 obciążenia (0 / 1 / 2 dni); czy przewalutowanie występuje jako osobna transakcja `Kind.FEE`.
