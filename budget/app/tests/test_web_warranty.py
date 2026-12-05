@@ -13,7 +13,7 @@ from budget.storage.db import now_iso
 
 from .test_categorize_engine import add
 from .test_warranty import bought, inv
-from .test_web import INGRESS, _client
+from .test_web import FIXTURES, INGRESS, _client
 from .test_web import service as service
 
 __all__ = ["service"]
@@ -105,3 +105,15 @@ async def test_refund_past_due_is_error(client: httpx.AsyncClient, service: Serv
 
 async def test_refund_page_empty_state(client: httpx.AsyncClient) -> None:
     assert "Brak oczekiwanych zwrotów" in (await client.get("/faktury/zwroty")).text
+
+
+async def test_csv_import_runs_extras(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Po imporcie CSV zwroty i gwarancje nie czekają na synchronizację."""
+    calls: list[bool] = []
+    monkeypatch.setattr(service, "link_extras", lambda: calls.append(True))
+    data = (FIXTURES / "millenet_sample.csv").read_bytes()
+    r = await client.post("/import", files={"file": ("h.csv", data)})
+    assert r.status_code == 303
+    assert calls == [True]
