@@ -22,7 +22,7 @@ wcześniejsze raty nie mają podziału na odsetki i kapitał.
 | E1 | Dane: migracja 036, `warranty.py`, `refunds.py`, wywołanie po synchronizacji | ✅ 7d60e38 (pytest 2067, ruff, mypy; verifier APPROVE + 3 poprawki) |
 | E2 | Dzwonek (`warranty_proposals`, `warranty_ending`, `refund_overdue` + push) i UI (zakładki na `/faktury`, „zwracam” przy transakcji) | ✅ a707a92, e86859c, 570d0d2 + układ (pytest 2107, ruff, mypy; 2× verifier APPROVE; przeglądarka 390 px na kopii księgi, konsola czysta) |
 | E3 | Korekty: Budżet czyta `rodzaj`/`koryguje` z `faktury.json` (kolumny `kind`/`corrects`, migracja 037); stack `faktury-sklepy` je zapisuje | ✅ 14a5329 (pytest 2150, ruff, mypy; verifier APPROVE; stack: 13 testów, **jeszcze niewdrożony**) |
-| E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo → stack `up -d --build` po pytaniu | |
+| E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo → stack `up -d --build` po pytaniu | ✅ v0.84.0 (pytest 2156, CI zielone; na żywo 0.84.0, 1 propozycja gwarancji, konsola czysta); stack czeka na zgodę |
 
 Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
 
@@ -46,6 +46,13 @@ Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
 - Przegląd w E4: korekta w obcej walucie nie dopasuje wpływu w PLN; numery korekt zostają w `numbers`
   w `invoice_link.match`; ręczne oczekiwanie, które przejęło korektę, nie ma dopisku „z korekty”;
   korekty odrzucone wcześniej jako `nie-faktura` nie są czytane ponownie.
+
+## Uwagi po E4 (nienaprawione, świadomie)
+- Ręczne otwarte oczekiwanie przejmuje korektę o dowolnej kwocie i zachowuje swoją (tak mówi plan E3).
+- Gwarancja jest wiązana z pozycją po numerze: reimport zmieniający kolejność może pomylić gwarancje już rozstrzygnięte.
+- Karta błędu pusha jest wspólna dla alertów i zwrotów (decyduje ostatni wynik w przebiegu).
+- Trwały błąd `link_extras` widać tylko w logu.
+- Usunięcie transakcji CSV bez następcy kasuje jej gwarancje i oczekiwania (jest ostrzeżenie w logu).
 
 ## Weryfikacja
 `uv run pytest --basetemp=/dev/shm/...` w `budget/app` (plikami przy braku miejsca), ruff, mypy; dla stacku
