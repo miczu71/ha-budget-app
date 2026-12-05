@@ -21,8 +21,8 @@ wcześniejsze raty nie mają podziału na odsetki i kapitał.
 |---|---|---|
 | E1 | Dane: migracja 036, `warranty.py`, `refunds.py`, wywołanie po synchronizacji | ✅ 7d60e38 (pytest 2067, ruff, mypy; verifier APPROVE + 3 poprawki) |
 | E2 | Dzwonek (`warranty_proposals`, `warranty_ending`, `refund_overdue` + push) i UI (zakładki na `/faktury`, „zwracam” przy transakcji) | ✅ a707a92, e86859c, 570d0d2 + układ (pytest 2107, ruff, mypy; 2× verifier APPROVE; przeglądarka 390 px na kopii księgi, konsola czysta) |
-| E3 | Korekty: Budżet czyta `rodzaj`/`koryguje` z `faktury.json` (kolumny `kind`/`corrects`, migracja 037); stack `faktury-sklepy` je zapisuje | ✅ 14a5329 (pytest 2150, ruff, mypy; verifier APPROVE; stack: 13 testów, **jeszcze niewdrożony**) |
-| E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo → stack `up -d --build` po pytaniu | ✅ v0.84.0 (pytest 2156, CI zielone; na żywo 0.84.0, 1 propozycja gwarancji, konsola czysta); stack czeka na zgodę |
+| E3 | Korekty: Budżet czyta `rodzaj`/`koryguje` z `faktury.json` (kolumny `kind`/`corrects`, migracja 037); stack `faktury-sklepy` je zapisuje | ✅ 14a5329 (pytest 2150, ruff, mypy; verifier APPROVE; stack: 13 testów, wdrożony w E4) |
+| E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo → stack `up -d --build` po pytaniu | ✅ v0.84.0 (pytest 2156, CI zielone; na żywo 0.84.0, 1 propozycja gwarancji, konsola czysta); stack wdrożony 2026-12-05 (healthy, `rodzaj` w 129 wpisach `faktury.json`) |
 
 Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
 
