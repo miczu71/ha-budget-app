@@ -67,9 +67,22 @@ miesiąca do dziś). Po zrzutach: opłaty 0,00 zł pomijane, bez różnicy r/r p
 poprzedniego roku, `tabular-nums` na liście. 1971 testów plikami, ruff, mypy; zrzuty 390/1280 bez błędów
 konsoli i przewijania w poziomie.
 
-### E5 — wydanie
+### E5 — wydanie ✅ 2026-12-05 (Budżet 0.83.0)
 `simplify` → `code-review` (+ silent-failure-hunter, pr-test-analyzer, security) → `release` →
 ustawienie `alert_notify_service` w opcjach add-onu → weryfikacja na żywo przez Ingress.
+
+Zrobione: simplify (7737bdd), przeglądy i poprawki (a4848d4: błąd pusha jako karta w dzwonku, bez
+ponawiania po przekroczeniu czasu, bez serii po obniżeniu progu, karty ukryte nie idą na telefon, opłaty
+w innej walucie liczone osobno, r/r tylko wobec płatności sprzed 270–460 dni), 1985 testów plikami,
+wydanie v0.83.0, aktualizacja z kopią add-onu, `alert_notify_service` ustawione, restart. Na żywo przez
+Ingress: wersja 0.83.0, pole progu 500, karta „Opłaty bankowe” (3 pozycje, porównanie r/r), konsola czysta,
+390 px bez przewijania w poziomie. Wysłany testowy push z linkiem do Transakcji.
+
+Otwarte:
+- opłaty z konta osobistego: z API bank nie daje typu opłaty, rozpoznaje je dopiero import CSV (brak
+  przykładu z API; po pierwszej takiej opłacie dopisać regułę w `kinds.from_api`);
+- pierwszy prawdziwy alert na żywo (karta i push) — jeszcze nie wystąpił;
+- karta „Przed odnowieniem” pomija ręczne „pomiń ten okres” i dopasowanie terminów z widoku miesiąca.
 
 Przed E1 i dalej: `docs/PLAN_M39_E<n>.md` z sekcją **Wykonawca**.
 
