@@ -453,7 +453,7 @@ def router(panel: Panel) -> APIRouter:
     def refund_context() -> dict[str, Any]:
         """Dane `_txn_refund.html`."""
         due = panel.service.now().date() + refunds.DUE_AFTER
-        return {"open_refunds": refunds.open_by_txn(conn), "refund_due": due.isoformat()}
+        return {"txn_refunds": refunds.current_by_txn(conn), "refund_due": due.isoformat()}
 
     def refund_part(request: Request, t: sqlite3.Row, error: str | None = None) -> HTMLResponse:
         return panel.partial(

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 from collections import Counter, defaultdict
@@ -37,6 +38,8 @@ from budget.eb_models import Account, Balance
 from budget.kinds import PURCHASE_KINDS, REFUND_KINDS, Kind
 from budget.normalize import card_desc_date, fold, same_merchant
 from budget.storage.db import now_iso
+
+log = logging.getLogger(__name__)
 
 TRANSFER_WINDOW = timedelta(days=3)
 REFUND_WINDOW = timedelta(days=90)
@@ -654,6 +657,16 @@ def _drop_csv_txn(conn: sqlite3.Connection, txn_id: int, successor: int | None) 
                 f"UPDATE OR IGNORE {table} SET {column} = ? WHERE {column} = ?",
                 (successor, txn_id),
             )
+    lost = conn.execute(
+        "SELECT (SELECT count(*) FROM warranty WHERE txn_id = ?1 AND status = 'active'), "
+        "(SELECT count(*) FROM refund_expect WHERE txn_id = ?1 AND status = 'open')",
+        (txn_id,),
+    ).fetchone()
+    if any(lost):
+        log.warning(
+            "Usunięta transakcja z CSV %d bez następcy: przepadają gwarancje (%d) i oczekiwane "
+            "zwroty (%d)", txn_id, *lost,
+        )  # fmt: skip
     conn.execute("DELETE FROM txn WHERE id = ?", (txn_id,))
 
 

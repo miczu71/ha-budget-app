@@ -52,17 +52,12 @@ def propose(conn: sqlite3.Connection) -> int:
         f"AND (t.category_id IN ({marks}) OR EXISTS "
         f"(SELECT 1 FROM txn_split s WHERE s.txn_id = t.id AND s.category_id IN ({marks})))"
     )
-    conn.execute(
-        "DELETE FROM warranty WHERE status = 'proposed' "
-        f"AND (txn_id, invoice_id) NOT IN (SELECT l.txn_id, l.invoice_id {qualifying})",
-        CATEGORIES * 2,
-    )
     found = conn.execute(
         "SELECT t.id, coalesce(t.tx_date, t.booking_date), i.id, i.source, i.seller, "
         f"coalesce(i.gross, i.amount) {qualifying} ORDER BY i.id",
         CATEGORIES * 2,
     ).fetchall()
-    added = 0
+    wanted: list[tuple[int, int, int, str, str, str | None]] = []
     for txn_id, day, invoice_id, source, seller, total in found:
         items = conn.execute(
             "SELECT position, name, amount FROM invoice_item "
@@ -70,34 +65,44 @@ def propose(conn: sqlite3.Connection) -> int:
             (invoice_id,),
         ).fetchall()
         if items:
-            conn.execute(
-                "DELETE FROM warranty WHERE invoice_id = ? AND position = ? "
-                "AND status = 'proposed'",
-                (invoice_id, WHOLE),
-            )
             if conn.execute(
-                "SELECT 1 FROM warranty WHERE invoice_id = ? AND position = ?", (invoice_id, WHOLE)
+                "SELECT 1 FROM warranty WHERE invoice_id = ? AND position = ? "
+                "AND status != 'proposed'",
+                (invoice_id, WHOLE),
             ).fetchone():
                 continue
+        elif conn.execute(
+            "SELECT 1 FROM warranty WHERE invoice_id = ? AND position != ? "
+            "AND status != 'proposed'",
+            (invoice_id, WHOLE),
+        ).fetchone():
+            continue
         else:
             items = [(WHOLE, seller or invoice_link.label(source), total)]
-        for position, name, amount in items:
-            if Decimal(amount) < THRESHOLD:
-                continue
-            added += conn.execute(
-                "INSERT OR IGNORE INTO warranty "
-                "(txn_id, invoice_id, position, item, amount, bought_on, months, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed')",
-                (
-                    txn_id,
-                    invoice_id,
-                    position,
-                    name,
-                    money.fmt(Decimal(amount)),
-                    day,
-                    DEFAULT_MONTHS,
-                ),
-            ).rowcount
+        wanted += [
+            (txn_id, invoice_id, position, name, money.fmt(Decimal(amount)), day)
+            for position, name, amount in items
+            if Decimal(amount) >= THRESHOLD
+        ]
+    # propozycje są pochodne: nieaktualne (para, pozycja, nazwa, kwota) znikają
+    keep = {w[:5] for w in wanted}
+    stale = [
+        (row[0],)
+        for row in conn.execute(
+            "SELECT id, txn_id, invoice_id, position, item, amount FROM warranty "
+            "WHERE status = 'proposed'"
+        )
+        if tuple(row[1:]) not in keep
+    ]
+    conn.executemany("DELETE FROM warranty WHERE id = ?", stale)
+    added = 0
+    for row in wanted:
+        added += conn.execute(
+            "INSERT OR IGNORE INTO warranty "
+            "(txn_id, invoice_id, position, item, amount, bought_on, months, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed')",
+            (*row, DEFAULT_MONTHS),
+        ).rowcount
     return added
 
 

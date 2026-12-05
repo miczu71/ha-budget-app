@@ -59,6 +59,7 @@ from budget.suggest import engine as suggest
 from budget.sync_service import SyncResult
 
 log = logging.getLogger(__name__)
+REFUND_PUSH_FROM = 8  # godzina: po północy poranna synchronizacja może jeszcze przynieść wpływ
 PAYDAY_PUSH_DAYS = 3  # wypłata wykryta przy synchronizacji bywa o dzień spóźniona
 PUSHED_KEY = "alerts_pushed"  # kv (M39 E2): {str(txn_id): data transakcji ISO} wysłanych pushy
 
@@ -233,23 +234,23 @@ class Service:
     # --- gwarancje i zwroty (M40) -------------------------------------------------------------
 
     def link_extras(self) -> None:
-        """Propozycje gwarancji, oczekiwania z korekt i dopasowanie zwrotów; błąd nie zatrzymuje
-        synchronizacji."""
-        try:
-            with ledger.transaction(self.conn):
-                proposed = warranty.propose(self.conn)
-                corrected = refunds.from_corrections(self.conn, self.now().date())
-                matched = refunds.match(self.conn)
-        except Exception:
-            log.exception("Błąd gwarancji i zwrotów")
-            return
-        if proposed or corrected or matched:
-            log.info(
-                "Gwarancje: %d propozycji; zwroty z korekt: %d, dopasowanych: %d",
-                proposed,
-                corrected,
-                matched,
-            )
+        """Propozycje gwarancji, oczekiwania z korekt i dopasowanie zwrotów; każdy krok osobno,
+        błąd nie zatrzymuje pozostałych ani synchronizacji."""
+        today = self.now().date()
+        steps: tuple[Callable[[], int], ...] = (
+            partial(warranty.propose, self.conn),
+            partial(refunds.from_corrections, self.conn, today),
+            partial(refunds.match, self.conn),
+        )
+        done = [0, 0, 0]
+        for i, step in enumerate(steps):
+            try:
+                with ledger.transaction(self.conn):
+                    done[i] = step()
+            except Exception:
+                log.exception("Błąd gwarancji i zwrotów")
+        if any(done):
+            log.info("Gwarancje: %d propozycji; zwroty z korekt: %d, dopasowanych: %d", *done)
 
     # --- płatności cykliczne (M5b) ------------------------------------------------------------
 
@@ -385,6 +386,8 @@ class Service:
                 yield inbox.alert_item(a, minimum), what, partial(self._mark_pushed, [a], today)
 
     def _refund_pushes(self, today: date) -> Iterator[Push]:
+        if self.now().hour < REFUND_PUSH_FROM:
+            return
         for r in refunds.unpushed(self.conn, today):
             mark = partial(refunds.mark_pushed, self.conn, r.id, today)
             yield inbox.refund_item(r), f"Zaległy zwrot {r.id}", mark

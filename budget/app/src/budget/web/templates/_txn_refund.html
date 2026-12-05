@@ -1,10 +1,10 @@
-{# Oczekiwany zwrot za zaksięgowany wydatek (M40 E2): `t` = wiersz transakcji, `open_refunds` = {txn_id: Refund} #}
-{% set open = open_refunds.get(t.id) %}
-{% if open %}
-<a class="small tap" href="{{ base }}/faktury/zwroty">czekam na zwrot {{ open.amount | money(open.currency) }} do {{ open.due_on.isoformat() | pldate }}</a>
+{# Oczekiwany zwrot za zaksięgowany wydatek (M40 E2): `t` = wiersz transakcji, `txn_refunds` = {txn_id: Refund} #}
+{% set found = txn_refunds.get(t.id) %}
+{% if found and found.status == "open" %}
+<a class="small tap" href="{{ base }}/faktury/zwroty">czekam na zwrot {{ found.amount | money(found.currency) }} do {{ found.due_on.isoformat() | pldate }}</a>
 {% else %}
 <details class="refund-pick"{% if error %} open{% endif %}>
-  <summary class="small">zwracam</summary>
+  <summary class="small">{% if found %}zwrot {{ found.amount | money(found.currency) }} dopasowany · zwracam kolejną część{% else %}zwracam{% endif %}</summary>
   <form class="inline" method="post" action="{{ base }}/transactions/{{ t.id }}/refund" hx-post="{{ base }}/transactions/{{ t.id }}/refund" hx-target="closest .refund-pick" hx-swap="outerHTML">
     <label>kwota<input name="amount" value="{{ t.amount[1:] | replace('.', ',') }}" inputmode="decimal"></label>
     <label>termin<input type="date" name="due_on" value="{{ refund_due }}"></label>

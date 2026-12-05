@@ -45,5 +45,5 @@
 <button type="button" class="link lidl-link small" hx-post="{{ base }}/transactions/{{ t.id }}/lidl" hx-vals='{"action": "unlink"}' hx-target="#cat-{{ t.id }}" hx-swap="innerHTML" hx-confirm="Odłączyć paragon od tej płatności? Podział z paragonu zniknie.">to nie ten paragon</button>{% endif %}
 {% if invoice and not editing %}<a class="lidl-link small" {% if invoice.pdf %}href="{{ base }}/faktury/{{ invoice.invoice_id }}/pdf" target="_blank" rel="noopener"{% else %}href="{{ base }}/faktury"{% endif %}>faktura</a>{% if invoice.diff %}
 <span class="small muted">różnica {{ "+" if invoice.diff > 0 }}{{ invoice.diff | money("PLN") }}</span>{% endif %}
-<button type="button" class="link lidl-link small" hx-post="{{ base }}/transactions/{{ t.id }}/invoice" hx-vals='{"action": "unlink"}' hx-target="#cat-{{ t.id }}" hx-swap="innerHTML" hx-confirm="Odłączyć fakturę od tej płatności?">to nie ta faktura</button>{% endif %}
+<button type="button" class="link lidl-link small" hx-post="{{ base }}/transactions/{{ t.id }}/invoice" hx-vals='{"action": "unlink"}' hx-target="#cat-{{ t.id }}" hx-swap="innerHTML" hx-confirm="Odłączyć fakturę od tej płatności? Gwarancje z tej faktury znikną.">to nie ta faktura</button>{% endif %}
 {% if error and not editing %}<span class="small neg">{{ error }}</span>{% endif %}

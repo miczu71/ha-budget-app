@@ -516,3 +516,25 @@ def test_manual_expectation_in_other_currency_is_not_taken(conn: sqlite3.Connect
     got = {r.id: (r.invoice_id, r.txn_id) for r in refunds.listing(conn)}
     assert got.pop(refund_id) == (None, txn_id)
     assert list(got.values()) == [(correction, None)]
+
+
+def test_lost_inflow_reopens(conn: sqlite3.Connection) -> None:
+    expect(conn, spend(conn))
+    conn.execute("UPDATE refund_expect SET status = 'matched'")  # wpływ skasowany: NULL
+    with ledger.transaction(conn):
+        refunds.match(conn)
+    assert only(conn).status == "open"
+
+
+def test_expect_due_too_far(conn: sqlite3.Connection) -> None:
+    with pytest.raises(refunds.RefundError):
+        expect(conn, spend(conn), None, date(9999, 12, 31))
+
+
+def test_correction_follows_unlinked_payment(conn: sqlite3.Connection) -> None:
+    txn_id = paid(conn, original(conn), merchant="Sklep Alfa")
+    invoice(conn)
+    corrected(conn)
+    conn.execute("DELETE FROM txn_invoice WHERE txn_id = ?", (txn_id,))
+    corrected(conn)
+    assert only(conn).txn_id is None

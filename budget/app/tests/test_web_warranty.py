@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 import pytest
@@ -136,10 +136,54 @@ async def test_plain_invoice_has_no_correction_label(
 async def test_csv_import_runs_extras(
     client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Po imporcie CSV zwroty i gwarancje nie czekają na synchronizację."""
-    calls: list[bool] = []
-    monkeypatch.setattr(service, "link_extras", lambda: calls.append(True))
+    """Po imporcie CSV zwroty i gwarancje nie czekają na synchronizację, a dopasowanie
+    wyprzedza `refresh` (to on wysyła pushe o zaległych zwrotach)."""
+    calls: list[str] = []
+
+    async def refresh() -> None:
+        calls.append("refresh")
+
+    monkeypatch.setattr(service, "link_extras", lambda: calls.append("extras"))
+    monkeypatch.setattr(service, "refresh", refresh)
     data = (FIXTURES / "millenet_sample.csv").read_bytes()
     r = await client.post("/import", files={"file": ("h.csv", data)})
     assert r.status_code == 303
+    assert calls[:2] == ["extras", "refresh"]
+
+
+async def test_matched_section_and_overdue_mark(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    conn = service.conn
+    today = service.now().date()
+    inflow = add(conn, "50.00", day="2026-09-02", merchant="Sklep Y")
+    for status, matched in (("matched", inflow), ("open", None)):
+        conn.execute(
+            "INSERT INTO refund_expect (seller, amount, currency, created_on, due_on, source, "
+            "status, matched_txn_id) VALUES ('Sklep Y', '50.00', 'PLN', '2026-09-01', ?, "
+            "'manual', ?, ?)",
+            ((today - timedelta(days=1)).isoformat(), status, matched),
+        )
+    page = (await client.get("/faktury/zwroty")).text
+    assert f'href="{INGRESS}/transactions?date_from=2026-09-02&amp;date_to=2026-09-02"' in page
+    assert '<span class="neg">po terminie</span>' in page
+
+
+async def test_refund_matched_at_once_is_shown(client: httpx.AsyncClient, service: Service) -> None:
+    conn = service.conn
+    day = service.now().date().isoformat()
+    spent = add(conn, "-50.00", day=day, merchant="Sklep Omega")
+    add(conn, "50.00", day=day, merchant="Sklep Omega")
+    r = await client.post(f"/transactions/{spent}/refund", data={"amount": "", "due_on": ""})
+    assert "dopasowany" in r.text
+
+
+async def test_post_runs_extras_get_does_not(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[bool] = []
+    monkeypatch.setattr(service, "link_extras", lambda: calls.append(True))
+    await client.get("/faktury/zwroty")
+    assert calls == []
+    await client.post("/faktury/zwroty/999/close")
     assert calls == [True]

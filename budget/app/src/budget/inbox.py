@@ -756,7 +756,11 @@ def refund_item(r: refunds.Refund) -> Item:
         f"Brak zwrotu: {r.seller or 'bez nazwy'}, {money.pl(r.amount, r.currency)} "
         f"(termin {r.due_on:%d.%m.%Y})"
     )
-    detail = "Termin minął, a w księdze nie ma pasującego wpływu."
+    detail = (
+        "Termin minął, a w księdze nie ma pasującego wpływu."
+        if refunds.seller_key(r.seller)
+        else "Termin minął. Tego zwrotu nie da się dopasować po nazwie: sprawdź wpływ i zamknij."
+    )
     return Item(f"refund_overdue:{r.id}", title, 1, "/faktury/zwroty", "warn", detail)
 
 

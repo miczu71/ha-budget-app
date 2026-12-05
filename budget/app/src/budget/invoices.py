@@ -148,9 +148,15 @@ def _invoice(source: str, item: Any) -> Invoice | None:
         currency=_currency(item.get("waluta", "PLN")),  # stare źródła nie mają klucza
         needs_review=item.get("do_sprawdzenia") is True,
         items=_items(item.get("pozycje")),
-        kind="korekta" if item.get("rodzaj") == "korekta" else "faktura",
+        kind=_kind(item.get("rodzaj")),
         corrects=_text(item.get("koryguje")),
     )
+
+
+def _kind(value: Any) -> str:
+    if value not in (None, "faktura", "korekta"):
+        log.warning("Nieznany rodzaj dokumentu, traktuję jak fakturę: %r", str(value)[:30])
+    return "korekta" if value == "korekta" else "faktura"
 
 
 def _load_source(directory: Path) -> tuple[list[Invoice], bool, str | None]:
