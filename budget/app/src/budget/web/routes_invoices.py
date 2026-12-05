@@ -5,12 +5,22 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from budget import invoice_link, invoices
+from budget import invoice_link, invoices, ledger, refunds, warranty
 from budget.normalize import fold, matches_all, search_words
+from budget.refunds import RefundError
+from budget.warranty import WarrantyError
 from budget.web.common import Panel
+
+
+def _months(value: str) -> int:
+    try:
+        return int(value.strip())
+    except ValueError:
+        raise WarrantyError("Okres gwarancji musi być liczbą miesięcy.") from None
+
 
 STATUS_LABELS = {
     "oplacona": "opłacona",
@@ -86,12 +96,76 @@ def router(panel: Panel) -> APIRouter:
         return panel.render(
             request,
             "invoices.html",
+            tab="invoices",
             rows=rows,
             total=len(filtered),
             sources=sources,
             statuses=STATUS_LABELS,
             f={"source": source, "status": status, "q": q},
         )
+
+    @r.get("/faktury/gwarancje", response_class=HTMLResponse)
+    async def warranty_list(request: Request) -> HTMLResponse:
+        return panel.render(
+            request,
+            "warranties.html",
+            tab="warranties",
+            rows=warranty.listing(conn),
+            threshold=warranty.THRESHOLD,
+        )
+
+    @r.post("/faktury/gwarancje/{warranty_id:int}/accept")
+    async def warranty_accept(
+        request: Request, warranty_id: int, months: str = Form("24")
+    ) -> Response:
+        try:
+            with ledger.transaction(conn):
+                warranty.accept(conn, warranty_id, _months(months))
+        except WarrantyError as exc:
+            return panel.redirect(request, "/faktury/gwarancje", str(exc), "error")
+        panel.service.refresh_soon()
+        return panel.redirect(request, "/faktury/gwarancje", "Zapisano gwarancję.")
+
+    @r.post("/faktury/gwarancje/{warranty_id:int}/reject")
+    async def warranty_reject(request: Request, warranty_id: int) -> Response:
+        try:
+            with ledger.transaction(conn):
+                warranty.reject(conn, warranty_id)
+        except WarrantyError as exc:
+            return panel.redirect(request, "/faktury/gwarancje", str(exc), "error")
+        panel.service.refresh_soon()
+        return panel.redirect(request, "/faktury/gwarancje", "Usunięto gwarancję.")
+
+    @r.get("/faktury/zwroty", response_class=HTMLResponse)
+    async def refund_list(request: Request) -> HTMLResponse:
+        rows = refunds.listing(conn)
+        inflow_days: dict[int, str] = {}  # dzień wpływu dopasowanego zwrotu (link do transakcji)
+        for r in rows:
+            if r.matched_txn_id is not None:
+                found = conn.execute(
+                    "SELECT coalesce(tx_date, booking_date) FROM txn WHERE id = ?",
+                    (r.matched_txn_id,),
+                ).fetchone()
+                if found is not None:
+                    inflow_days[r.matched_txn_id] = str(found[0])[:10]
+        return panel.render(
+            request,
+            "refunds.html",
+            tab="refunds",
+            rows=rows,
+            inflow_days=inflow_days,
+            today=service.now().date(),
+        )
+
+    @r.post("/faktury/zwroty/{refund_id:int}/close")
+    async def refund_close(request: Request, refund_id: int) -> Response:
+        try:
+            with ledger.transaction(conn):
+                refunds.close(conn, refund_id)
+        except RefundError as exc:
+            return panel.redirect(request, "/faktury/zwroty", str(exc), "error")
+        panel.service.refresh_soon()
+        return panel.redirect(request, "/faktury/zwroty", "Zamknięto oczekiwanie zwrotu.")
 
     @r.get("/faktury/{invoice_id:int}/pdf")
     async def invoice_pdf(invoice_id: int) -> Response:

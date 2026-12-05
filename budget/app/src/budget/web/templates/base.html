@@ -121,7 +121,7 @@
   <header class="top">
     <nav aria-label="Główna nawigacja">
       {% for t in tabs %}{% set d = tab_defs[t.key] %}
-      <a href="{{ base }}{{ d.path }}" class="{{ 'on' if page in d.pages }}">{{ d.label }}</a>{% endfor %}
+      <a href="{{ base }}{{ d.path }}" class="{{ 'on' if page in d.pages or (t.key == 'invoices' and page in ('warranties', 'refunds')) }}">{{ d.label }}</a>{% endfor %}
     </nav>
     {% include "_bell.html" %}
     <details class="more{{ ' on' if page in more_pages }}">

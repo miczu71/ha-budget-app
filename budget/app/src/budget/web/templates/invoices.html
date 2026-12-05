@@ -2,6 +2,7 @@
 {% from "_macros.html" import live_search_attrs, search_input, search_count %}
 {% block content %}
 <h1>Faktury</h1>
+{% include "_invoice_tabs.html" %}
 
 <section class="card">
   <form class="inline search-form" {{ live_search_attrs(base ~ "/faktury", "inv-results") }}>

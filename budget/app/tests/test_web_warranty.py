@@ -1,0 +1,107 @@
+"""Panel M40 E2: ekrany „Gwarancje” i „Zwroty” oraz „zwracam” przy wydatku."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+
+from budget import refunds, warranty
+from budget.service import Service
+from budget.storage.db import now_iso
+
+from .test_categorize_engine import add
+from .test_warranty import bought, inv
+from .test_web import INGRESS, _client
+from .test_web import service as service
+
+__all__ = ["service"]
+
+
+@pytest.fixture
+async def client(service: Service) -> AsyncIterator[httpx.AsyncClient]:
+    service.conn.execute(
+        "INSERT INTO account (id, kind, currency, created_at) VALUES (1, 'current', 'PLN', ?)",
+        (now_iso(),),
+    )
+    async with _client(service) as c:
+        yield c
+
+
+def one_proposal(service: Service) -> int:
+    bought(service.conn, inv(service.conn, seller="Sklep X"))
+    warranty.propose(service.conn)
+    return warranty.listing(service.conn)[0].id
+
+
+async def test_tabs_on_invoices_and_warranties(client: httpx.AsyncClient) -> None:
+    for path in ("/faktury", "/faktury/gwarancje", "/faktury/zwroty"):
+        page = (await client.get(path)).text
+        assert f'href="{INGRESS}/faktury/gwarancje"' in page
+        assert f'href="{INGRESS}/faktury/zwroty"' in page
+
+
+async def test_warranties_empty_state(client: httpx.AsyncClient) -> None:
+    page = (await client.get("/faktury/gwarancje")).text
+    assert "Brak propozycji" in page
+
+
+async def test_accept_then_reject_flow(client: httpx.AsyncClient, service: Service) -> None:
+    wid = one_proposal(service)
+    assert "Do potwierdzenia" in (await client.get("/faktury/gwarancje")).text
+    r = await client.post(f"/faktury/gwarancje/{wid}/accept", data={"months": "12"})
+    assert r.status_code == 303
+    row = service.conn.execute("SELECT status, months FROM warranty WHERE id = ?", (wid,))
+    assert tuple(row.fetchone()) == ("active", 12)
+    assert "Brak aktywnych gwarancji" not in (await client.get("/faktury/gwarancje")).text
+    await client.post(f"/faktury/gwarancje/{wid}/reject")
+    row = service.conn.execute("SELECT status FROM warranty WHERE id = ?", (wid,))
+    assert row.fetchone()[0] == "rejected"
+
+
+async def test_accept_bad_months_shows_error(client: httpx.AsyncClient, service: Service) -> None:
+    wid = one_proposal(service)
+    r = await client.post(f"/faktury/gwarancje/{wid}/accept", data={"months": "dwa"})
+    assert r.status_code == 303
+    assert "musi być liczbą" in (await client.get("/faktury/gwarancje")).text
+    row = service.conn.execute("SELECT status FROM warranty WHERE id = ?", (wid,))
+    assert row.fetchone()[0] == "proposed"
+
+
+async def test_refund_expect_from_transaction_and_close(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    txn_id = add(service.conn, "-120.00", description="SKLEP X ZWROT", day="2026-09-10")
+    assert "zwracam" in (await client.get("/transactions")).text
+    r = await client.post(f"/transactions/{txn_id}/refund", data={"amount": "", "due_on": ""})
+    assert r.status_code == 200
+    assert "czekam na zwrot" in r.text
+    rows = refunds.listing(service.conn)
+    assert len(rows) == 1 and rows[0].status == "open" and rows[0].txn_id == txn_id
+    assert "termin" in (await client.get("/faktury/zwroty")).text
+    r = await client.post(f"/faktury/zwroty/{rows[0].id}/close")
+    assert r.status_code == 303
+    assert refunds.listing(service.conn)[0].status == "closed"
+
+
+async def test_refund_bad_amount_is_visible_at_transaction(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    txn_id = add(service.conn, "-50.00", description="SKLEP X", day="2026-09-10")
+    r = await client.post(f"/transactions/{txn_id}/refund", data={"amount": "abc", "due_on": ""})
+    assert "musi być liczbą" in r.text
+    assert refunds.listing(service.conn) == []
+
+
+async def test_refund_past_due_is_error(client: httpx.AsyncClient, service: Service) -> None:
+    txn_id = add(service.conn, "-50.00", description="SKLEP X", day="2026-09-10")
+    r = await client.post(
+        f"/transactions/{txn_id}/refund", data={"amount": "", "due_on": "2001-01-01"}
+    )
+    assert "w przeszłości" in r.text
+    assert refunds.listing(service.conn) == []
+
+
+async def test_refund_page_empty_state(client: httpx.AsyncClient) -> None:
+    assert "Brak oczekiwanych zwrotów" in (await client.get("/faktury/zwroty")).text

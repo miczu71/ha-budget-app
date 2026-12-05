@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Gwarancje</h1>
+{% include "_invoice_tabs.html" %}
+
+<section class="card">
+  <h2>Do potwierdzenia</h2>
+  {% set proposed = rows | selectattr("status", "equalto", "proposed") | list %}
+  {% if proposed %}
+  <ul>
+    {% for w in proposed %}
+    <li>
+      <strong>{{ w.item }}</strong> · {{ w.amount | money("PLN") }} · zakup {{ (w.bought_on.isoformat() if w.bought_on) | pldate }}
+      {% if w.has_pdf %}· <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}
+      <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/accept">
+        <label class="small">miesięcy <input type="number" name="months" value="24" min="1"></label>
+        <button class="tap">Dodaj</button>
+      </form>
+      <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/reject">
+        <button class="tap secondary">Odrzuć</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="small muted">Brak propozycji. Pojawiają się z faktur za elektronikę i wyposażenie od {{ threshold | money("PLN") }}, połączonych z płatnością.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Aktywne</h2>
+  {% set active = rows | selectattr("status", "equalto", "active") | list %}
+  {% if active %}
+  <ul>
+    {% for w in active %}
+    <li>
+      <strong>{{ w.item }}</strong> · do {{ (w.ends_on.isoformat() if w.ends_on) | pldate }}
+      {% if w.has_pdf %}· <a class="tap" href="{{ base }}/faktury/{{ w.invoice_id }}/pdf" target="_blank" rel="noopener">PDF faktury</a>{% endif %}
+      <details>
+        <summary class="small tap">zmień okres</summary>
+        <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/accept">
+          <label class="small">miesięcy <input type="number" name="months" value="{{ w.months }}" min="1"></label>
+          <button class="tap">Zapisz</button>
+        </form>
+      </details>
+      <form class="inline" method="post" action="{{ base }}/faktury/gwarancje/{{ w.id }}/reject">
+        <button class="tap secondary">Usuń</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="small muted">Brak aktywnych gwarancji.</p>
+  {% endif %}
+</section>
+{% endblock %}

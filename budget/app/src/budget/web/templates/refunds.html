@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Zwroty</h1>
+{% include "_invoice_tabs.html" %}
+
+{% set open = rows | selectattr("status", "equalto", "open") | list %}
+{% set matched = rows | selectattr("status", "equalto", "matched") | list %}
+{% set closed = rows | selectattr("status", "equalto", "closed") | list %}
+
+<section class="card">
+  <h2>Oczekiwane</h2>
+  {% if open %}
+  <ul>
+    {% for r in open %}
+    <li>
+      <strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }} · termin {{ r.due_on.isoformat() | pldate }}
+      {% if r.due_on < today %}<span class="neg">po terminie</span>{% endif %}
+      <form class="inline" method="post" action="{{ base }}/faktury/zwroty/{{ r.id }}/close">
+        <button class="tap secondary">Zamknij</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="small muted">Brak oczekiwanych zwrotów. Aby dodać, w Transakcjach przy wydatku wybierz „zwracam”.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Dopasowane</h2>
+  {% if matched %}
+  <ul>
+    {% for r in matched %}
+    <li>
+      <strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }}
+      {% if inflow_days.get(r.matched_txn_id) %}· <a class="tap" href="{{ base }}/transactions?date_from={{ inflow_days[r.matched_txn_id] }}&amp;date_to={{ inflow_days[r.matched_txn_id] }}">wpływ {{ inflow_days[r.matched_txn_id] | pldate }}</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="small muted">Brak dopasowanych zwrotów.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Zamknięte</h2>
+  {% if closed %}
+  <ul>
+    {% for r in closed %}
+    <li><strong>{{ r.seller or "bez nazwy" }}</strong> · {{ r.amount | money(r.currency) }} · termin {{ r.due_on.isoformat() | pldate }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="small muted">Brak zamkniętych.</p>
+  {% endif %}
+</section>
+{% endblock %}
