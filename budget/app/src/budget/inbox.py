@@ -19,6 +19,7 @@ from decimal import Decimal
 from typing import Literal
 
 from budget import (
+    alerts,
     card,
     invest,
     invest_sources,
@@ -672,6 +673,48 @@ def invoice_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> 
     return out
 
 
+ALERT_KIND_TITLES = {
+    "large": "Duży wydatek",
+    "double": "Możliwe podwójne obciążenie",
+    "fee": "Nowa opłata bankowa",
+}
+
+
+def spend_alerts(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Alerty wydatków (M39 E1): duży wydatek, podwójne obciążenie, nowa opłata bankowa."""
+    out = []
+    for a in alerts.find(ctx.snap, ctx.today):
+        t = a.txn
+        name = t.merchant or t.description or "bez nazwy"
+        when = f"{t.day:%d.%m}"
+        amount = money.pl(abs(t.amount), "PLN")
+        if a.kind == "large":
+            if a.usual is None:
+                detail = (
+                    f"Powyżej progu {summary.zl(Decimal(alerts.min_amount(conn)))}; "
+                    "za mało historii do porównania."
+                )
+            else:
+                detail = f"Zwykle do {summary.zl(a.usual)} (95% wcześniejszych płatności)."
+            title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
+            severity: Severity = "warn"
+        elif a.kind == "double":
+            detail = f"Ta sama kwota z tego samego konta także {a.other_day:%d.%m}."
+            title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
+            severity = "warn"
+        else:
+            title = f"{ALERT_KIND_TITLES[a.kind]}: {amount} ({when})"
+            detail = name
+            severity = "info"
+        start = a.other_day if a.kind == "double" and a.other_day else t.day
+        link = (
+            f"/transactions?account={t.facts.account_id}&date_from={start.isoformat()}"
+            f"&date_to={t.day.isoformat()}&direction=out"
+        )
+        out.append(Item(f"alert_{a.kind}:{t.id}", title, 1, link, severity, detail))
+    return out
+
+
 Provider = Callable[[sqlite3.Connection, Context, BalanceMemo], list[Item]]
 PROVIDERS: tuple[Provider, ...] = (
     operational,
@@ -683,6 +726,7 @@ PROVIDERS: tuple[Provider, ...] = (
     card_limit_check,
     invoice_cards,
     invoice_stale,
+    spend_alerts,
     forecast_low,
     piggy_transfer,
     savings_promo,
