@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.83.0
+
+**Dzwonek po synchronizacji: alerty, odnowienia, opłaty bankowe.**
+- Karty w dzwonku: nietypowo duży wydatek (od progu ustawianego pod dzwonkiem, domyślnie 500 zł, i powyżej 95%
+  wcześniejszych płatności), możliwe podwójne obciążenie, nowa opłata bankowa. Żyją 14 dni od transakcji i nie
+  obejmują transakcji sprzed włączenia.
+- Nowa opcja `alert_notify_service`: push o dużym wydatku i podwójnym obciążeniu, raz na transakcję. Nieudana
+  wysyłka daje kartę z błędem w dzwonku.
+- Karta „Przed odnowieniem” 30 dni przed każdą roczną płatnością cykliczną, ze zmianą rok do roku.
+- Wydatki: karta „Opłaty bankowe” — suma roku, porównanie z tym samym okresem poprzedniego i lista.
+- Opłaty z konta osobistego są rozpoznawane dopiero po imporcie CSV; opłaty z karty kredytowej od razu.
+
 ## 0.82.1
 
 - Ikona w pasku bocznym HA: `fav:wallet` zamiast `mdi:wallet`. Wymaga własnego zestawu ikon `fav:` w Home Assistant; bez niego pozycja menu nie ma ikony.
