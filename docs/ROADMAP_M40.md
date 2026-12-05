@@ -1,0 +1,35 @@
+# M40 — Gwarancje i zwroty (wydanie 0.84.0)
+
+Wywiad 2026-12-05. M41 (koszt domu) **odłożone** decyzją usera: harmonogram kredytu zaczyna się 14.09.2026,
+wcześniejsze raty nie mają podziału na odsetki i kapitał.
+
+## Ustalenia z wywiadu
+
+| Temat | Decyzja |
+|---|---|
+| Gwarancje | propozycje z faktur połączonych z płatnością w kategorii Elektronika / Wyposażenie i remont, pozycja ≥ 200 zł (bez pozycji: cała faktura); potwierdza user |
+| Długość | domyślnie 24 mies., edytowalna; karta w dzwonku 30 dni przed końcem, bez pusha; link do PDF |
+| Zwroty | „zwracam” przy transakcji (kwota, termin domyślnie 14 dni) oraz automatycznie z faktury korygującej |
+| Parowanie | wpływ od tego samego sprzedawcy, kwota ±1 zł, od dnia zakupu do terminu + 30 dni; jeden wpływ = jedno oczekiwanie |
+| Alarm | po terminie karta w dzwonku + push (`alert_notify_service`) |
+| Widok | zakładki „Gwarancje” i „Zwroty” na ekranie Faktury |
+| Wydanie | jedno, 0.84.0, po wszystkich etapach |
+
+## Etapy
+
+| Etap | Treść | Status |
+|---|---|---|
+| E1 | Dane: migracja 036, `warranty.py`, `refunds.py`, wywołanie po synchronizacji | w toku |
+| E2 | Dzwonek (`warranty_proposals`, `warranty_ending`, `refund_overdue` + push) i UI (zakładki na `/faktury`, „zwracam” przy transakcji) | |
+| E3 | Korekty: Budżet czyta `kind`/`corrects` z `faktury.json`; stack `faktury-sklepy` je zapisuje (`up -d --build` po pytaniu) | |
+| E4 | simplify → code-review → release 0.84.0 → weryfikacja na żywo | |
+
+Przed każdym etapem `docs/PLAN_M40_E<n>.md` z sekcją **Wykonawca**.
+
+## Weryfikacja
+`uv run pytest --basetemp=/dev/shm/...` w `budget/app` (plikami przy braku miejsca), ruff, mypy; dla stacku
+`python -m pytest test_stack.py`; przeglądarka na kopii księgi przed wydaniem.
+
+## Rollback
+Add-on: instalacja 0.83.0 / backup z aktualizacji; migracja 036 tylko dodaje tabele. Stack: przywrócenie
+`reader.py` i `up -d --build`; Budżet ignoruje korekty bez pól. Push wyłącza pusta `alert_notify_service`.

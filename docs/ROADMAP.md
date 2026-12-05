@@ -58,6 +58,10 @@ jawne „go” przed następnym).
 | M35 | **Poza planem (2026-11-03):** prognoza liczy wpływ z terminem dziś i spóźniony do 7 dni (okno 5 dni po terminie) | 0.72.1 (CHANGELOG); refaktor karencji `fa5ff0a` bez wydania |
 | M36 | **Poza planem (2026-11-04):** karta — „do spłaty” nie liczy autoryzacji bez księgowania (`PLAN_M36_card_unbooked.md`) | 0.73.2 (CHANGELOG) |
 | M37 | **Magazyn faktur za media (MPWiK, Tauron, kolejne)** — faktury spoza add-onu Zakupy: widoczne przy transakcji, nieopłacone w prognozie „Do wypłaty”, karty w dzwonku; E0 kontrakt źródła, E1 magazyn, E2 dopasowanie i ekran, E3 prognoza, E4 dzwonek | w toku od 2026-12-04 (`ROADMAP_M37.md`) |
+| M38 | **Faktury ze sklepów z Gmaila** — stack `faktury-sklepy` czyta PDF-y z poczty do `faktury.json` | wydane (0.80.x), `ROADMAP_M38.md` |
+| M39 | **Dzwonek po synchronizacji** — alerty wydatków, push, przed odnowieniem, opłaty bankowe | ✅ 0.83.0 2026-12-05, `ROADMAP_M39.md` |
+| M40 | **Gwarancje i zwroty** — rejestr gwarancji z faktur, oczekiwane zwroty z parowaniem i alarmem | w toku, `ROADMAP_M40.md` |
+| M41 | **Roczny koszt domu** (ekran „Dom”) | odłożone 2026-12-05: brak podziału rat na odsetki i kapitał przed 14.09.2026 |
 
 Mapowanie starego planu (SPEC §10) na nowy: storage+dedup → M2; sync_service, panel, pakowanie,
 HA publisher (podstawy) → M3; kategoryzacja → M4/M7; `budget_engine` → M5; import CSV → M2;
