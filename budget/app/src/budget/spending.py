@@ -371,11 +371,22 @@ class Fees:
     items: list[Fee]  # od najnowszej
 
 
-def _same_day_prev_year(d: date, year: int) -> date:
+def same_day_year_before(day: date) -> date:
+    """Ten sam dzień rok wcześniej (29.02 → 28.02)."""
     try:
-        return d.replace(year=year)
-    except ValueError:  # 29.02 → 28.02
-        return d.replace(year=year, day=28)
+        return day.replace(year=day.year - 1)
+    except ValueError:
+        return day.replace(year=day.year - 1, day=28)
+
+
+def _first_day(conn: sqlite3.Connection) -> date | None:
+    """Dzień najstarszej transakcji liczonej w budżecie (zakres jak `_rows`)."""
+    row = conn.execute(
+        "SELECT min(coalesce(t.tx_date, t.booking_date)) FROM txn t "
+        "JOIN account a ON a.id = t.account_id WHERE t.status = 'BOOK' "
+        "AND t.transfer_group IS NULL AND a.include_in_budget = 1"
+    ).fetchone()
+    return date.fromisoformat(row[0][:10]) if row[0] else None
 
 
 def _fee_items(conn: sqlite3.Connection, start: date, end: date) -> list[Fee]:
@@ -402,11 +413,10 @@ def fees(conn: sqlite3.Connection, year: int, today: date) -> Fees:
     okresem roku poprzedniego; zakres i filtry jak w reszcie ekranu (`_rows`)."""
     through = min(today, date(year, 12, 31))
     prev_start = date(year - 1, 1, 1)
-    prev_through = _same_day_prev_year(through, year - 1)
+    prev_through = same_day_year_before(through)
     items = _fee_items(conn, date(year, 1, 1), through + timedelta(days=1))
     total = sum((f.amount for f in items), ZERO)
-    days = [date.fromisoformat(r["day"]) for r in _rows(conn, None, None, True) if r["day"]]
-    earliest = min(days, default=None)
+    earliest = _first_day(conn)
     prev_total: Decimal | None = None
     history_since: date | None = None
     if earliest is not None and earliest <= prev_through:

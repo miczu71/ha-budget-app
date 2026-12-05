@@ -301,15 +301,19 @@ class Service:
         target = self.settings.summary_notify_service
         if not target:
             raise ServiceError("Podsumowania wyłączone — ustaw opcję summary_notify_service.")
-        url = self.notifier.panel_url
-        if url and msg.path:
-            url += msg.path
-        data = {"clickAction": url, "url": url} if url else None
         try:
-            await self.ha.notify(target, msg.title, msg.text, data)
+            await self.ha.notify(target, msg.title, msg.text, self._click_data(msg.path))
         except HAError as exc:
             raise ServiceError(f"{target}: {exc}") from exc
         log.info("Podsumowanie %s (%s) wysłane do %s", msg.kind, msg.period, target)
+
+    def _click_data(self, path: str | None) -> dict[str, str] | None:
+        """Dane pusha: dotknięcie otwiera `path` w panelu."""
+        url = self.notifier.panel_url
+        if not url:
+            return None
+        url += path or ""
+        return {"clickAction": url, "url": url}
 
     async def push_alerts(self) -> None:
         """Push o dużym wydatku i podwójnym obciążeniu (M39 E2): raz na transakcję.
@@ -323,23 +327,19 @@ class Service:
             today = self.now().date()
             floor = today - timedelta(days=alerts.CARD_DAYS)
             pushed: dict[str, str] = db.kv_get(self.conn, PUSHED_KEY) or {}
-            per_txn: dict[int, alerts.Alert] = {}
-            for a in alerts.find(self.snapshot, today):
-                if a.kind not in ("large", "double"):
-                    continue
-                cur = per_txn.get(a.txn.id)
-                if cur is None or (a.kind == "double" and cur.kind == "large"):
-                    per_txn[a.txn.id] = a
+            # `find` zwraca „double” po „large”, więc przy obu wygrywa podwójne obciążenie
+            per_txn = {
+                a.txn.id: a
+                for a in alerts.find(self.snapshot, today)
+                if a.kind in ("large", "double")
+            }
             minimum = alerts.min_amount(self.conn)
             for txn_id, a in per_txn.items():
                 if str(txn_id) in pushed:
                     continue
                 item = inbox.alert_item(a, minimum)
-                url = self.notifier.panel_url
-                if url:
-                    url += item.link
-                data = {"clickAction": url, "url": url} if url else None
                 try:
+                    data = self._click_data(item.link)
                     await self.ha.notify(target, item.title, item.detail, data)
                 except HAError as exc:
                     log.warning("Alert wydatku niewysłany do %s: %s", target, exc)

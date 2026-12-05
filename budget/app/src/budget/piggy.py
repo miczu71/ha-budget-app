@@ -22,12 +22,10 @@ from budget.logging_utils import mask_iban
 from budget.recurring import schedule
 from budget.recurring import series as S
 from budget.snapshot import Snapshot
-from budget.spending import add_months, month_start
 from budget.storage.db import now_iso
 
 ZERO = money.ZERO
 AMOUNT_MAX = Decimal(10_000_000)
-NEXT_DUE_MONTHS = 13  # jak daleko szukamy następnej płatności serii (roczna + zapas)
 _MATCH = "substr(replace(upper(t.counterparty_account), ' ', ''), -26)"  # 26 cyfr NRB
 
 
@@ -219,17 +217,6 @@ def txn_ids(conn: sqlite3.Connection) -> set[int]:
     return ids
 
 
-def next_due(snap: Snapshot, s: S.Series, today: date) -> date | None:
-    """Najbliższy termin serii od dziś (włącznie)."""
-    members = snap.members().get(s.id, [])
-    month = month_start(today)
-    for n in range(NEXT_DUE_MONTHS):
-        due = schedule.due_date(s, members, add_months(month, n))
-        if due is not None and due >= today:
-            return due
-    return None
-
-
 def total_to_transfer(rows: list[Status]) -> Decimal:
     """Ile jeszcze przelać na konta-cele w bieżącym okresie (suma po skarbonkach)."""
     return sum((s.to_transfer for s in rows), ZERO)
@@ -262,7 +249,11 @@ def statuses(snap: Snapshot, today: date, period_start: date) -> list[Status]:
         before = p.opening_balance + before_by[p.account_number]
         saved = saved_by[p.account_number]
         s = series_by_id.get(p.series_id) if p.series_id is not None else None
-        target, due = (s.expected_amount, next_due(snap, s, today)) if s else (p.target, p.due_date)
+        target, due = (
+            (s.expected_amount, schedule.next_due(s, snap.members().get(s.id, []), today))
+            if s
+            else (p.target, p.due_date)
+        )
         monthly = ZERO
         if target is not None and due is not None and due >= today:
             missing = max(target - before, ZERO)

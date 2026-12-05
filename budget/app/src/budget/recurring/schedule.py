@@ -35,6 +35,7 @@ from budget.storage import db
 
 WINDOW = 5  # dni po terminie, zanim płatność jest spóźniona
 MATCH_DAYS = 15  # transakcja dalej niż tyle dni od każdego terminu jest „dodatkowa”
+NEXT_DUE_MONTHS = 13  # jak daleko szukamy następnej płatności serii (roczna + zapas)
 STEP = {"M": 1, "Q": 3, "Y": 12}
 
 PAID, EXPECTED, LATE, MISSING, EXTRA, SKIPPED = (
@@ -129,6 +130,24 @@ def due_date(s: Series, members: Sequence[Candidate], month: date) -> date | Non
     if diff and any(t.day >= end and (t.day - due).days <= MATCH_DAYS for t in members):
         return None  # płatność za ten termin przeszła na kolejny miesiąc i tam jest terminem
     return due
+
+
+def next_due(
+    s: Series, members: Sequence[Candidate], today: date, overrides: Overrides | None = None
+) -> date | None:
+    """Najbliższy termin serii od dziś (włącznie). Ręczne przestawienie w miesiącu (`overrides`)
+    liczy się przed porównaniem z dniem dzisiejszym (termin z historii mógł już minąć)."""
+    month = month_start(today)
+    for n in range(NEXT_DUE_MONTHS):
+        m = add_months(month, n)
+        due = due_date(s, members, m)
+        if due is None:
+            continue
+        if overrides:
+            due = overrides.get((s.id, f"{m:%Y-%m}"), due)
+        if due >= today:
+            return due
+    return None
 
 
 def _status(due: date, today: date, month: date) -> str:

@@ -68,9 +68,11 @@ def find(snap: Snapshot, today: date) -> list[Alert]:
     if not fresh:
         return []
     out = [Alert("fee", t) for t in fresh if t.facts.kind == Kind.FEE]
-    members = {t.id for ts in snap.members().values() for t in ts}
-    skip = members | snap.piggy_ids() | snap.savings_ids()
-    pop = [t for t in cands if t.id not in skip and t.facts.kind not in EXCLUDED_KINDS]
+    skip = series.covered_ids(snap.members()) | snap.piggy_ids() | snap.savings_ids()
+    low = start - timedelta(days=BASE_DAYS)  # starsze nie wejdą do żadnej bazy
+    pop = [
+        t for t in cands if t.day >= low and t.id not in skip and t.facts.kind not in EXCLUDED_KINDS
+    ]
     keys = {t.id: fold(t.merchant or t.description) for t in pop}
     fresh_pop = [t for t in pop if start <= t.day <= today]
     out += _large(pop, keys, fresh_pop, Decimal(min_amount(conn)))
@@ -90,11 +92,8 @@ def _large(
         if amount < minimum:
             continue
         base = _baseline(pop, keys, t)
-        if base is None:
-            out.append(Alert("large", t))
-            continue
-        usual = _p95(base)
-        if amount > usual:
+        usual = None if base is None else _p95(base)
+        if usual is None or amount > usual:
             out.append(Alert("large", t, usual=usual))
     return out
 

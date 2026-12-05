@@ -30,7 +30,6 @@ from budget import (
     loan_sim,
     money,
     notifications,
-    piggy,
     promo_track,
     promo_watch,
     promo_watch_velo,
@@ -212,21 +211,18 @@ RENEWAL_DAYS = 30  # karta „Przed odnowieniem” od tylu dni przed terminem ro
 RENEWAL_YOY_DAYS = 270  # wcześniejsza płatność co najmniej tyle dni przed ostatnią daje zmianę r/r
 
 
-def _next_renewal(
-    s: series.Series, paid: list[series.Candidate], overrides: schedule.Overrides, today: date
-) -> date | None:
-    """Najbliższy termin od dziś; ręczne przestawienie w miesiącu liczy się przed porównaniem
-    z dniem dzisiejszym (termin z historii mógł już minąć)."""
-    month = month_start(today)
-    for n in range(piggy.NEXT_DUE_MONTHS):
-        m = add_months(month, n)
-        due = schedule.due_date(s, paid, m)
-        if due is None:
-            continue
-        due = overrides.get((s.id, f"{m:%Y-%m}"), due)
-        if due >= today:
-            return due
-    return None
+def _yoy(paid: list[series.Candidate], last: series.Candidate) -> str:
+    """Zmiana kwoty `last` wobec płatności sprzed roku; pusta bez takiej płatności."""
+    earlier = [t for t in paid if t.amount and (last.day - t.day).days >= RENEWAL_YOY_DAYS]
+    if not earlier:
+        return ""
+    before = abs(max(earlier, key=lambda t: t.day).amount)
+    diff = abs(last.amount) - before
+    if diff == 0:
+        return " — bez zmian r/r"
+    sign = "+" if diff > 0 else "−"
+    pct = (abs(diff) / before * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return f" — {sign}{money.pl(abs(diff), 'PLN')} ({sign}{pct}%) r/r"
 
 
 def renewals(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
@@ -237,7 +233,7 @@ def renewals(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[
         if s.cadence != "Y" or s.direction != "out":
             continue
         paid = ctx.snap.members().get(s.id, [])
-        due = _next_renewal(s, paid, overrides, ctx.today)
+        due = schedule.next_due(s, paid, ctx.today, overrides)
         if due is None:
             continue
         days = (due - ctx.today).days
@@ -246,20 +242,8 @@ def renewals(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[
         if any(abs((t.day - due).days) <= schedule.MATCH_DAYS for t in paid):
             continue  # ten termin już zapłacony
         last = max(paid, key=lambda t: t.day)
-        amount = abs(last.amount)
-        detail = f"Termin {summary.when(days)}. Ostatnio {money.pl(amount, 'PLN')}"
-        earlier = [t for t in paid if t.amount and (last.day - t.day).days >= RENEWAL_YOY_DAYS]
-        if earlier:
-            before = abs(max(earlier, key=lambda t: t.day).amount)
-            diff = amount - before
-            if diff == 0:
-                detail += " — bez zmian r/r."
-            else:
-                sign = "+" if diff > 0 else "−"
-                pct = (abs(diff) / before * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
-                detail += f" — {sign}{money.pl(abs(diff), 'PLN')} ({sign}{pct}%) r/r."
-        else:
-            detail += "."
+        amount = money.pl(abs(last.amount), "PLN")
+        detail = f"Termin {summary.when(days)}. Ostatnio {amount}{_yoy(paid, last)}."
         title = f"Przed odnowieniem: {s.name} ({due:%d.%m.%Y})"
         out.append(Item(f"renewal:{s.id}", title, 1, "/recurring", "info", detail))
     return out
@@ -744,23 +728,18 @@ def alert_item(a: alerts.Alert, minimum: int) -> Item:
     name = t.merchant or t.description or "bez nazwy"
     when = f"{t.day:%d.%m}"
     amount = money.pl(abs(t.amount), "PLN")
-    if a.kind == "large":
-        if a.usual is None:
-            detail = (
-                f"Powyżej progu {summary.zl(Decimal(minimum))}; za mało historii do porównania."
-            )
-        else:
-            detail = f"Zwykle do {summary.zl(a.usual)} (95% wcześniejszych płatności)."
-        title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
-        severity: Severity = "warn"
-    elif a.kind == "double":
+    title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
+    severity: Severity = "warn"
+    if a.kind == "double":
         detail = f"Ta sama kwota z tego samego konta także {a.other_day:%d.%m}."
-        title = f"{ALERT_KIND_TITLES[a.kind]}: {name}, {amount} ({when})"
-        severity = "warn"
-    else:
+    elif a.kind == "fee":
         title = f"{ALERT_KIND_TITLES[a.kind]}: {amount} ({when})"
         detail = name
         severity = "info"
+    elif a.usual is None:
+        detail = f"Powyżej progu {summary.zl(Decimal(minimum))}; za mało historii do porównania."
+    else:
+        detail = f"Zwykle do {summary.zl(a.usual)} (95% wcześniejszych płatności)."
     start = a.other_day if a.kind == "double" and a.other_day else t.day
     link = (
         f"/transactions?account={t.facts.account_id}&date_from={start.isoformat()}"

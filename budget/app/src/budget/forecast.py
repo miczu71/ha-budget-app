@@ -30,7 +30,7 @@ from budget import card, flex, invoice_link, ledger, money, piggy
 from budget.invoice_link import Bill
 from budget.recurring import schedule
 from budget.snapshot import Snapshot
-from budget.spending import add_months, month_start
+from budget.spending import add_months, month_start, same_day_year_before
 from budget.storage import db
 
 ZERO = Decimal(0)
@@ -624,7 +624,7 @@ def build(
         else:
             spent_since = flex.spent_between(snap, start, today + timedelta(days=1), skip)
         year_ago_days = (today - start).days + 1
-        payday_then = last_payday(snap, p.payday_series_id, _same_day_year_before(start))
+        payday_then = last_payday(snap, p.payday_series_id, same_day_year_before(start))
         spent_year_ago = flex.spent_year_ago(snap, payday_then, year_ago_days, skip)
     return Forecast(
         **vars(p),
@@ -644,14 +644,6 @@ def build(
         piggies=piggies,
         piggies_from=piggies_from,
     )
-
-
-def _same_day_year_before(day: date) -> date:
-    """Ten sam dzień rok wcześniej (29.02 → 28.02)."""
-    try:
-        return day.replace(year=day.year - 1)
-    except ValueError:
-        return day.replace(year=day.year - 1, day=28)
 
 
 def period_plan(conn: sqlite3.Connection, start: date, safe: Decimal | None) -> Decimal | None:
