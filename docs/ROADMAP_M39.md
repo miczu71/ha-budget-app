@@ -52,9 +52,12 @@ Zrobione (`PLAN_M39_E2.md`, 1799744): `Service.push_alerts` (lista w `kv` `alert
 równoległe odświeżenia), tekst wspólny z kartą (`inbox.alert_item`); 1935 testów plikami, ruff, mypy.
 Do sprawdzenia w E5 na żywo: czy push dochodzi i czy dotknięcie otwiera transakcje.
 
-### E3 — przed odnowieniem
+### E3 — przed odnowieniem ✅ 2026-12-05
 Dostawca w `inbox`: aktywne serie `cadence == "Y"`, wydatkowe; termin z `recurring.schedule.due_date`;
 karta od 30 dni przed terminem, link `/recurring`, bez pusha. r/r tylko przy ≥2 płatnościach.
+Zrobione (`PLAN_M39_E3.md`): `inbox.renewals`; ręczny termin liczony także po minięciu terminu z
+historii (poprawka po REJECT verifiera); r/r względem płatności sprzed ≥270 dni. 1956 testów plikami,
+ruff, mypy; na kopii księgi: 3 aktywne roczne serie wydatkowe, dziś 0 kart, 3 w ciągu 12 mies.
 
 ### E4 — opłaty w Wydatkach
 Sekcja w `templates/spending.html` + `routes_spending.py`: suma `Kind.FEE` w roku vs ten sam okres
