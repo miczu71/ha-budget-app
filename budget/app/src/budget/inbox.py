@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from budget import (
@@ -30,6 +30,7 @@ from budget import (
     loan_sim,
     money,
     notifications,
+    piggy,
     promo_track,
     promo_watch,
     promo_watch_velo,
@@ -43,7 +44,7 @@ from budget import (
     wibor,
 )
 from budget.forecast import Forecast
-from budget.recurring import changes, series
+from budget.recurring import changes, schedule, series
 from budget.snapshot import Snapshot
 from budget.spending import add_months, month_label, month_start
 from budget.storage import db
@@ -204,6 +205,63 @@ def series_changes(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) ->
             out.append(
                 Item(item_kind, title, len(mine), "/recurring#changes", severity, names)  # type: ignore[arg-type]
             )
+    return out
+
+
+RENEWAL_DAYS = 30  # karta „Przed odnowieniem” od tylu dni przed terminem rocznej płatności (M39 E3)
+RENEWAL_YOY_DAYS = 270  # wcześniejsza płatność co najmniej tyle dni przed ostatnią daje zmianę r/r
+
+
+def _next_renewal(
+    s: series.Series, paid: list[series.Candidate], overrides: schedule.Overrides, today: date
+) -> date | None:
+    """Najbliższy termin od dziś; ręczne przestawienie w miesiącu liczy się przed porównaniem
+    z dniem dzisiejszym (termin z historii mógł już minąć)."""
+    month = month_start(today)
+    for n in range(piggy.NEXT_DUE_MONTHS):
+        m = add_months(month, n)
+        due = schedule.due_date(s, paid, m)
+        if due is None:
+            continue
+        due = overrides.get((s.id, f"{m:%Y-%m}"), due)
+        if due >= today:
+            return due
+    return None
+
+
+def renewals(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Roczna płatność wydatkowa do `RENEWAL_DAYS` dni przed terminem: kwota i zmiana r/r."""
+    overrides = schedule.overrides_from_db(conn)
+    out = []
+    for s in series.all_series(conn, ("active",)):
+        if s.cadence != "Y" or s.direction != "out":
+            continue
+        paid = ctx.snap.members().get(s.id, [])
+        due = _next_renewal(s, paid, overrides, ctx.today)
+        if due is None:
+            continue
+        days = (due - ctx.today).days
+        if days > RENEWAL_DAYS:
+            continue
+        if any(abs((t.day - due).days) <= schedule.MATCH_DAYS for t in paid):
+            continue  # ten termin już zapłacony
+        last = max(paid, key=lambda t: t.day)
+        amount = abs(last.amount)
+        detail = f"Termin {summary.when(days)}. Ostatnio {money.pl(amount, 'PLN')}"
+        earlier = [t for t in paid if t.amount and (last.day - t.day).days >= RENEWAL_YOY_DAYS]
+        if earlier:
+            before = abs(max(earlier, key=lambda t: t.day).amount)
+            diff = amount - before
+            if diff == 0:
+                detail += " — bez zmian r/r."
+            else:
+                sign = "+" if diff > 0 else "−"
+                pct = (abs(diff) / before * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+                detail += f" — {sign}{money.pl(abs(diff), 'PLN')} ({sign}{pct}%) r/r."
+        else:
+            detail += "."
+        title = f"Przed odnowieniem: {s.name} ({due:%d.%m.%Y})"
+        out.append(Item(f"renewal:{s.id}", title, 1, "/recurring", "info", detail))
     return out
 
 
@@ -723,6 +781,7 @@ PROVIDERS: tuple[Provider, ...] = (
     uncategorized,
     new_series,
     series_changes,
+    renewals,
     card_payments,
     card_due,
     card_limit_check,

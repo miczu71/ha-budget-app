@@ -153,6 +153,8 @@ Ikona dzwonka w pasku panelu z liczbą kart: transakcje bez kategorii z bieżąc
 poprzedniego, dopóki je ma), nowe propozycje serii, zgoda bankowa wygasająca w ciągu 30 dni
 lub nieaktywna, nieudane synchronizacje, rozbieżność uzgodnienia salda. Karta prowadzi do
 miejsca, gdzie sprawę się załatwia, i znika sama, gdy zostanie załatwiona.
+Na 30 dni przed terminem każdej aktywnej rocznej płatności cyklicznej (wydatek) pojawia się karta
+„Przed odnowieniem” z ostatnią kwotą i zmianą r/r; bez pusha.
 
 ## Kolejka „Do przejrzenia”
 
