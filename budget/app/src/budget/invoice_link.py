@@ -573,12 +573,17 @@ def choose(conn: sqlite3.Connection, txn_id: int, invoice_id: int) -> bool:
 
 
 def unlink(conn: sqlite3.Connection, txn_id: int) -> None:
-    """„To nie ta faktura”: odłącza i zapamiętuje parę."""
+    """„To nie ta faktura”: odłącza, zapamiętuje parę i usuwa jej gwarancje (poza odrzuconymi)."""
     row = conn.execute("SELECT invoice_id FROM txn_invoice WHERE txn_id = ?", (txn_id,)).fetchone()
     if row is None:
         return
     conn.execute("DELETE FROM txn_invoice WHERE txn_id = ?", (txn_id,))
     conn.execute("INSERT OR IGNORE INTO txn_invoice_reject VALUES (?, ?)", (txn_id, row[0]))
+    conn.execute(
+        "DELETE FROM warranty WHERE txn_id = ? AND invoice_id = ? "
+        "AND status IN ('proposed', 'active')",
+        (txn_id, row[0]),
+    )
 
 
 def _link(conn: sqlite3.Connection, txn_id: int, invoice_id: int, status: str) -> None:

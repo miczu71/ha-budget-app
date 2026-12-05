@@ -35,11 +35,13 @@ from budget import (
     notifications,
     promo_watch,
     promo_watch_velo,
+    refunds,
     savings,
     sessions,
     stocks,
     summary,
     sync_service,
+    warranty,
     wibor,
     year,
 )
@@ -147,6 +149,7 @@ class Service:
         self.last_result = result
         self.link_lidl()
         await self.import_invoices()
+        self.link_extras()
         self.detect_series()
         await self.refresh()
         await self.refresh_calendar()
@@ -181,6 +184,7 @@ class Service:
         result = self._store_invoices()
         if result is not None:
             self.link_invoices()
+            self.link_extras()
         return result
 
     async def import_invoices(self) -> invoices.StoreResult | None:
@@ -219,6 +223,21 @@ class Service:
                 "Faktury: %d połączonych, %d do wyboru, %d bez płatności",
                 result.linked, result.ambiguous, result.unmatched,
             )  # fmt: skip
+
+    # --- gwarancje i zwroty (M40) -------------------------------------------------------------
+
+    def link_extras(self) -> None:
+        """Propozycje gwarancji i dopasowanie oczekiwanych zwrotów; błąd nie zatrzymuje
+        synchronizacji."""
+        try:
+            with ledger.transaction(self.conn):
+                proposed = warranty.propose(self.conn)
+                matched = refunds.match(self.conn)
+        except Exception:
+            log.exception("Błąd gwarancji i zwrotów")
+            return
+        if proposed or matched:
+            log.info("Gwarancje: %d propozycji; zwroty: %d dopasowanych", proposed, matched)
 
     # --- płatności cykliczne (M5b) ------------------------------------------------------------
 
