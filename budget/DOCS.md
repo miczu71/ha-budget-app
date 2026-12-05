@@ -78,7 +78,8 @@ całej historii (ręczne zostają).
 i zmianą względem poprzedniego miesiąca, wpływy, oszczędności, transakcje poza budżetem
 (kategoria „Jednorazowe / poza budżetem”) i pozycje bez kategorii. Kwoty w PLN; transakcje
 w innej walucie są na razie pomijane. Na dole karta „Opłaty bankowe” z sumą opłat za rok oglądanego
-miesiąca, porównaniem z tym samym okresem poprzedniego roku i rozwijaną listą; zwrot opłaty zmniejsza sumę.
+miesiąca, porównaniem z tym samym okresem poprzedniego roku i rozwijaną listą; zwrot opłaty zmniejsza sumę, a opłaty zwolnione (0,00 zł) są pomijane. Gdy historia
+zaczyna się w środku poprzedniego roku, karta pokazuje jego kwotę bez różnicy.
 
 **Kategorie** (zakładka obok Reguł i Słownika): dodasz podkategorię albo nową kategorię główną
 i zmienisz nazwę. Każdą podkategorię możesz **przenieść** do innej kategorii głównej (lista

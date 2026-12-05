@@ -579,6 +579,7 @@ button.inbox-x:hover { color: var(--text); filter: none; }
 .series-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 8px; }
 .series-actions form { margin: 0; }
 .series-txns { list-style: none; margin: 6px 0 0; padding: 0; }
+#oplaty .series-txns { font-variant-numeric: tabular-nums; }
 .series-txns li { display: grid; grid-template-columns: auto 1fr auto; gap: 0 10px; padding: 3px 0; overflow-wrap: anywhere; }
 .series-detect { margin: 12px 0; }
 .warn-text { color: var(--warn); }

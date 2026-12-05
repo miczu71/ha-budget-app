@@ -163,3 +163,24 @@ async def test_spending_page_fee_card(client: httpx.AsyncClient, service: Servic
     assert "12,50" in page and "lista opłat (1)" in page
     assert "OPLATA ZA KARTE" in page
     assert "brak opłat" not in page
+
+
+def test_waived_fee_is_not_listed(conn: sqlite3.Connection) -> None:
+    add(conn, "0.00", "fee", "OPLATA ZWOLNIONA", day="2026-03-01")
+    add(conn, "-5.00", "fee", "OPLATA ZA KARTE", day="2026-03-02")
+    f = spending.fees(conn, 2026, date(2026, 9, 20))
+    assert [i.amount for i in f.items] == [Decimal("5.00")]
+
+
+@pytest.mark.parametrize(("first_day", "has_delta"), [("01-01", True), ("07-01", False)])
+async def test_page_delta_only_with_full_previous_year(
+    client: httpx.AsyncClient, service: Service, first_day: str, has_delta: bool
+) -> None:
+    prev = date.today().year - 1
+    _account(service.conn)
+    add(service.conn, "-4.00", "fee", "OPLATA STARA", day=f"{prev}-{first_day}")
+    add(service.conn, "-2.00", "fee", "OPLATA NOWA", day=f"{prev + 1}-01-01")
+    page = (await client.get("/spending")).text
+    card = page.split('id="oplaty"')[1].split("</section>")[0]
+    assert f"w tym samym okresie {prev}" in card
+    assert ('class="delta' in card) is has_delta

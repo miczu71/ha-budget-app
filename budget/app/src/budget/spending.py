@@ -388,6 +388,8 @@ def _fee_items(conn: sqlite3.Connection, start: date, end: date) -> list[Fee]:
     for txn_id, parts in by_txn.items():
         first = parts[0]
         amount = -sum((Decimal(p["amount"]) for p in parts), ZERO)
+        if not amount:  # opłata zwolniona (bank księguje 0,00)
+            continue
         label = first["merchant"] or first["description"] or first["counterparty_name"]
         day = date.fromisoformat(first["day"])
         found.append((day, txn_id, Fee(day, label or "bez nazwy", amount)))
