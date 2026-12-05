@@ -6,14 +6,14 @@ import json
 import logging
 import sqlite3
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
 
-from budget import invoice_link, invoices, ledger
+from budget import fx, invoice_link, invoices, ledger
 from budget.service import Service
 from budget.storage.db import now_iso
 
@@ -821,7 +821,7 @@ def test_mail_hyphenated_seller(conn: sqlite3.Connection, description: str) -> N
 @pytest.mark.parametrize("seller", [None, "Sklep Online Polska", "AB SA"])
 def test_mail_without_patterns_is_skipped(conn: sqlite3.Connection, seller: str | None) -> None:
     invoice = mail(conn, seller=seller)
-    t = buy(conn, description=f"SKLEP ONLINE POLSKA AB {NUMBER}")
+    t = buy(conn, description="SKLEP ONLINE POLSKA AB")
     named = buy(conn, "-1.00", f"SKLEP ONLINE POLSKA AB za {NUMBER}")
     assert match(conn) == invoice_link.MatchResult(0, 0, 1)
     assert offered(conn, t) == [invoice] and offered(conn, named) == []
@@ -930,7 +930,7 @@ def test_mail_number_links_at_any_amount_and_date(conn: sqlite3.Connection) -> N
 
 def test_mail_number_needs_seller_payment(conn: sqlite3.Connection) -> None:
     mail(conn)
-    buy(conn, "-100.00", f"SKLEP X {NUMBER}")
+    buy(conn, "-99.00", f"SKLEP X {NUMBER}")  # bez sprzedawcy liczy się też kwota
     assert match(conn) == invoice_link.MatchResult(0, 0, 1)
 
 
@@ -1251,3 +1251,414 @@ def test_near_limit_keeps_the_exact_amount(conn: sqlite3.Connection) -> None:
     t = pay(conn)
     assert offered(conn, t)[0] == exact
     assert len(offered(conn, t)) == invoice_link.MAX_BY_NAME
+
+
+# --- automat 0.82.0: opłata operatora, alias, waluta obca ------------------------------------
+
+
+@pytest.mark.parametrize(("amount", "linked"), [("-100.00", 1), ("-101.99", 1), ("-101.24", 0)])
+def test_operator_fee(conn: sqlite3.Connection, amount: str, linked: int) -> None:
+    mail(conn, seller="P4")
+    buy(conn, amount, "PLAY FAKTURA")
+    assert match(conn).linked == linked
+
+
+def test_operator_fee_two_payments_stay_unlinked(conn: sqlite3.Connection) -> None:
+    mail(conn, seller="P4")
+    buy(conn, "-100.00", "PLAY FAKTURA")
+    buy(conn, "-101.99", "PLAY FAKTURA", day="2026-09-11")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_motorway_alias(conn: sqlite3.Connection) -> None:
+    assert "ASFINAG" in invoice_link.seller_patterns("Testowe Autobahnen- und Test AG")
+    invoice = mail(conn, seller="Autobahnen Test AG")
+    t = buy(conn, description="ASFINAG MAUT 123")
+    assert match(conn).linked == 1
+    assert pairs(conn) == {t: invoice}
+
+
+def rate(conn: sqlite3.Connection, day: str = "2026-09-09", mid: str = "4.0000") -> None:
+    fx.store(conn, "EUR", {date.fromisoformat(day): Decimal(mid)})
+
+
+@pytest.mark.parametrize(
+    ("amount", "linked"),
+    [("-395.99", 0), ("-396.00", 1), ("-400.00", 1), ("-416.00", 1), ("-416.01", 0)],
+)
+def test_foreign_amount_within_rate_range(
+    conn: sqlite3.Connection, amount: str, linked: int
+) -> None:
+    invoice = mail(conn, currency="EUR", issued="2026-09-10")
+    rate(conn)
+    t = buy(conn, amount)
+    assert match(conn).linked == linked
+    assert pairs(conn) == ({t: invoice} if linked else {})
+
+
+def test_foreign_rate_is_from_previous_table(conn: sqlite3.Connection) -> None:
+    mail(conn, currency="EUR", issued="2026-09-10")
+    rate(conn)
+    rate(conn, "2026-09-10", "5.0000")  # tabela z dnia płatności się nie liczy
+    buy(conn, "-400.00")
+    assert match(conn).linked == 1
+
+
+@pytest.mark.parametrize("day", [None, "2026-08-20", "2026-09-10"])
+def test_foreign_without_rate_does_not_link(conn: sqlite3.Connection, day: str | None) -> None:
+    invoice = mail(conn, currency="EUR", issued="2026-09-10")
+    if day:  # za stara albo z dnia płatności
+        rate(conn, "2026-08-20" if day == "2026-08-20" else day)
+    t = buy(conn, "-400.00")
+    other = buy(conn, "-400.00", "SKLEP X")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+    assert offered(conn, t) == [invoice] and offered(conn, other) == []
+
+
+@pytest.mark.parametrize(
+    ("day", "linked"),
+    [("2026-09-06", 0), ("2026-09-07", 1), ("2026-09-13", 1), ("2026-09-14", 0)],
+)
+def test_foreign_date_window(conn: sqlite3.Connection, day: str, linked: int) -> None:
+    mail(conn, currency="EUR", issued="2026-09-10", due="2026-09-30")
+    rate(conn, "2026-09-05")
+    buy(conn, "-400.00", day=day)
+    assert match(conn).linked == linked
+
+
+def test_foreign_needs_seller_and_no_review(conn: sqlite3.Connection) -> None:
+    mail(conn, currency="EUR", issued="2026-09-10")
+    mail(conn, "FV/TEST/1002/26", "50.00", currency="EUR", issued="2026-09-10", needs_review=True)
+    rate(conn)
+    buy(conn, "-400.00", "SKLEP X")
+    buy(conn, "-200.00")
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+
+
+def test_foreign_two_payments_stay_unlinked(conn: sqlite3.Connection) -> None:
+    mail(conn, currency="EUR", issued="2026-09-10")
+    rate(conn)
+    buy(conn, "-400.00")
+    buy(conn, "-410.00", day="2026-09-11")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_foreign_two_invoices_stay_unlinked(conn: sqlite3.Connection) -> None:
+    mail(conn, currency="EUR", issued="2026-09-10")
+    mail(conn, "FV/TEST/1002/26", "101.00", currency="EUR", issued="2026-09-10")
+    rate(conn)
+    buy(conn, "-404.00")
+    assert match(conn) == invoice_link.MatchResult(0, 2, 0)
+
+
+def test_foreign_rejected_pair_does_not_return(conn: sqlite3.Connection) -> None:
+    mail(conn, currency="EUR", issued="2026-09-10")
+    rate(conn)
+    t = buy(conn, "-400.00")
+    assert match(conn).linked == 1
+    with ledger.transaction(conn):
+        invoice_link.unlink(conn, t)
+    assert match(conn).linked == 0
+    assert offered(conn, t) == []
+
+
+def test_foreign_number_out_of_range_blocks_amount_pass(conn: sqlite3.Connection) -> None:
+    mail(conn, currency="EUR", issued="2026-09-10")
+    rate(conn)
+    buy(conn, "-10.00", f"TESTEX {NUMBER}")
+    buy(conn, "-400.00")
+    assert match(conn).linked == 0
+
+
+def test_foreign_media_invoice_never_matches_by_rate(conn: sqlite3.Connection) -> None:
+    inv(conn, currency="EUR", issued="2026-09-10")
+    rate(conn)
+    pay(conn, "-400.00")
+    assert match(conn).linked == 0
+
+
+# --- numer w tytule dowolnego wydatku --------------------------------------------------------
+
+
+@pytest.mark.parametrize("review", [False, True])
+@pytest.mark.parametrize("seller", [SELLER, None])
+def test_number_with_amount_links_without_seller(
+    conn: sqlite3.Connection, review: bool, seller: str | None
+) -> None:
+    invoice = mail(conn, seller=seller, needs_review=review)
+    t = buy(conn, "-100.00", f"PRZELEW {NUMBER}", day="2027-03-01")
+    assert offered(conn, t) == [invoice]
+    assert match(conn) == invoice_link.MatchResult(1, 0, 0)
+    assert pairs(conn) == {t: invoice} and status(conn, t) == "auto"
+
+
+def test_number_without_seller_works_without_issue_date(conn: sqlite3.Connection) -> None:
+    mail(conn, issued=None)
+    buy(conn, "-100.00", "PRZELEW", f"za {NUMBER}")
+    assert match(conn).linked == 1
+
+
+def test_number_with_operator_fee_without_seller(conn: sqlite3.Connection) -> None:
+    mail(conn, seller="P4")
+    buy(conn, "-101.99", f"PRZELEW {NUMBER}", day="2027-03-01")
+    assert match(conn).linked == 1
+
+
+@pytest.mark.parametrize(("amount", "linked"), [("-400.00", 1), ("-420.00", 0)])
+@pytest.mark.parametrize("review", [False, True])
+def test_number_foreign_needs_rate_range(
+    conn: sqlite3.Connection, amount: str, linked: int, review: bool
+) -> None:
+    invoice = mail(conn, currency="EUR", needs_review=review)
+    rate(conn, "2027-02-26")
+    t = buy(conn, amount, f"PRZELEW {NUMBER}", day="2027-03-01")
+    assert offered(conn, t) == ([invoice] if linked else [])
+    assert match(conn).linked == linked
+
+
+@pytest.mark.parametrize(("number", "linked"), [("AB/1234", 0), ("AB/12345", 1), ("ABCD/EFGH", 0)])
+def test_number_without_seller_must_be_long_with_digits(
+    conn: sqlite3.Connection, number: str, linked: int
+) -> None:
+    mail(conn, number)
+    buy(conn, "-100.00", f"PRZELEW {number}", day="2027-03-01")
+    assert match(conn).linked == linked
+
+
+def test_number_without_seller_two_payments(conn: sqlite3.Connection) -> None:
+    mail(conn, needs_review=True)
+    buy(conn, "-100.00", f"PRZELEW {NUMBER}")
+    buy(conn, "-100.00", f"PRZELEW {NUMBER}", day="2026-09-11")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_number_without_seller_two_invoices(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    mail(conn, f"{NUMBER} (Inny)", seller="Inny Dostawca")
+    buy(conn, "-100.00", f"PRZELEW {NUMBER}")
+    assert match(conn) == invoice_link.MatchResult(0, 2, 0)
+
+
+def test_number_without_seller_rejected_pair(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    t = buy(conn, "-100.00", f"PRZELEW {NUMBER}")
+    assert match(conn).linked == 1
+    with ledger.transaction(conn):
+        invoice_link.unlink(conn, t)
+    assert match(conn).linked == 0
+    assert offered(conn, t) == []
+
+
+def test_number_without_seller_not_for_media(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn, "-100.00", f"PRZELEW {NUMBER}")
+    assert match(conn).linked == 0
+
+
+# --- pośrednik płatności ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("description", ["ALLEGRO 123", "PAYPRO SA", "PAYU XX", "Przelewy24 zakup"])
+def test_intermediary_links_exact_amount(conn: sqlite3.Connection, description: str) -> None:
+    invoice = mail(conn)
+    t = buy(conn, description=description)
+    assert match(conn) == invoice_link.MatchResult(1, 0, 0)
+    assert pairs(conn) == {t: invoice} and status(conn, t) == "auto"
+
+
+def test_intermediary_in_merchant(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    buy(conn, description="zakup", merchant="Allegro")
+    assert match(conn).linked == 1
+
+
+@pytest.mark.parametrize(
+    ("amount", "day"),
+    [("-100.01", "2026-09-10"), ("-100.00", "2026-08-24"), ("-100.00", "2026-09-19")],
+)
+def test_intermediary_amount_and_window(conn: sqlite3.Connection, amount: str, day: str) -> None:
+    mail(conn)
+    buy(conn, amount, "PAYU XX", day=day)
+    assert match(conn) == invoice_link.MatchResult(0, 0, 1)
+
+
+@pytest.mark.parametrize("over", [{"needs_review": True}, {"currency": "EUR"}, {"amount": "99.00"}])
+def test_intermediary_only_clean_zloty(conn: sqlite3.Connection, over: dict[str, Any]) -> None:
+    mail(conn, **over)
+    rate(conn, mid="1.0000")
+    buy(conn, description="PAYU XX")
+    assert match(conn).linked == 0
+
+
+def test_intermediary_not_for_media(conn: sqlite3.Connection) -> None:
+    inv(conn)
+    pay(conn, "-100.00", "PAYU XX")
+    assert match(conn).linked == 0
+
+
+def test_intermediary_two_payments(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    buy(conn, description="PAYU XX")
+    buy(conn, description="ALLEGRO", day="2026-09-11")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_intermediary_doubtful_invoice_competes(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    mail(conn, "FV/TEST/1002/26", seller="Inny Dostawca", needs_review=True)
+    buy(conn, description="PAYU XX")
+    assert match(conn).linked == 0
+
+
+def test_intermediary_two_invoices(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    mail(conn, "FV/TEST/1002/26", seller="Inny Dostawca")
+    buy(conn, description="PAYU XX")
+    assert match(conn) == invoice_link.MatchResult(0, 2, 0)
+
+
+def test_intermediary_not_when_seller_payment_exists(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    buy(conn, day="2026-09-05")
+    buy(conn, day="2026-09-06")
+    buy(conn, description="PAYU XX")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_intermediary_not_when_number_is_in_a_title(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    buy(conn, "-1.00", f"TESTEX {NUMBER}")
+    buy(conn, "-1.00", f"TESTEX {NUMBER}")
+    buy(conn, description="PAYU XX")
+    assert match(conn) == invoice_link.MatchResult(0, 1, 0)
+
+
+def test_intermediary_leaves_payment_wanted_by_seller(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    mail(conn, "FV/TEST/1002/26")
+    mail(conn, "FV/TEST/1003/26", seller="Inny Dostawca")
+    buy(conn, description="ALLEGRO TESTEX")
+    assert match(conn).linked == 0
+
+
+def test_intermediary_skips_payment_naming_another_invoice(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    inv(conn, "FV/TEST/7777/26", "7.00", source="mpwik")
+    buy(conn, description="PAYU FV/TEST/7777/26")
+    assert match(conn).linked == 0
+
+
+def test_intermediary_rejected_pair(conn: sqlite3.Connection) -> None:
+    mail(conn)
+    t = buy(conn, description="PAYU XX")
+    assert match(conn).linked == 1
+    with ledger.transaction(conn):
+        invoice_link.unlink(conn, t)
+    assert match(conn).linked == 0
+    assert offered(conn, t) == []
+
+
+# --- wybór ręczny w obcej walucie ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("day", "amount", "shown"),
+    [
+        ("2026-09-13", "-400.00", True),
+        ("2026-09-14", "-400.00", False),
+        ("2026-09-10", "-420.00", False),
+    ],
+)
+def test_foreign_choice_by_amount_without_seller(
+    conn: sqlite3.Connection, day: str, amount: str, shown: bool
+) -> None:
+    invoice = mail(conn, currency="EUR", issued="2026-09-10", needs_review=True)
+    rate(conn)
+    t = buy(conn, amount, "BRAMKA", day=day)
+    assert offered(conn, t) == ([invoice] if shown else [])
+
+
+# --- kursy dla walut faktur ------------------------------------------------------------------
+
+TODAY = date(2026, 10, 20)
+
+
+def _nbp(calls: list[tuple[str, date, date]]) -> fx.Fetch:
+    async def get(cur: str, start: date, end: date) -> dict[date, Decimal]:
+        calls.append((cur, start, end))
+        days = (start + timedelta(days=n) for n in range((end - start).days + 1))
+        return {d: Decimal("4.0000") for d in days}
+
+    return get
+
+
+async def test_invoice_rates_from_oldest_foreign_invoice(conn: sqlite3.Connection) -> None:
+    calls: list[tuple[str, date, date]] = []
+    mail(conn)
+    await fx.refresh_invoices(conn, TODAY, _nbp(calls))
+    assert calls == []  # same złotówki
+    mail(conn, "FV/TEST/1002/26", currency="EUR", issued="2026-09-01")
+    mail(conn, "FV/TEST/1003/26", currency="EUR", issued="2026-08-01")
+    mail(conn, "FV/TEST/1004/26", currency="USD", issued=None)
+    mail(conn, "FV/TEST/1005/26", currency="")
+    await fx.refresh_invoices(conn, TODAY, _nbp(calls))
+    assert calls == [("EUR", date(2026, 8, 1) - timedelta(days=200), TODAY)]
+    await fx.refresh_invoices(conn, TODAY, _nbp(calls))
+    assert len(calls) == 1  # świeże
+    later = TODAY + timedelta(days=5)
+    await fx.refresh_invoices(conn, later, _nbp(calls))
+    assert calls[-1] == ("EUR", TODAY, later)  # tylko brakujący koniec
+
+
+async def test_invoice_rates_fill_history_before_recent_tables(conn: sqlite3.Connection) -> None:
+    calls: list[tuple[str, date, date]] = []
+    mail(conn, currency="EUR", issued="2026-09-01")
+    start = date(2026, 9, 1) - timedelta(days=200)
+    rate(conn, TODAY.isoformat())  # świeży kurs konta, bez historii
+    await fx.refresh_invoices(conn, TODAY, _nbp(calls))
+    assert calls == [("EUR", start, TODAY)]
+
+
+async def test_invoice_rates_fill_hole(conn: sqlite3.Connection) -> None:
+    calls: list[tuple[str, date, date]] = []
+    mail(conn, currency="EUR", issued="2026-09-01")
+    start = date(2026, 9, 1) - timedelta(days=200)
+    fx.store(conn, "EUR", {start: Decimal(4), TODAY: Decimal(4)})
+    await fx.refresh_invoices(conn, TODAY, _nbp(calls))
+    assert calls == [("EUR", start, TODAY)]
+
+
+async def test_invoice_rates_never_raise(conn: sqlite3.Connection) -> None:
+    calls: list[str] = []
+
+    async def broken(cur: str, start: date, end: date) -> dict[date, Decimal]:
+        calls.append(cur)
+        raise httpx.ConnectError("test")
+
+    mail(conn, currency="EUR")
+    mail(conn, "FV/TEST/1002/26", currency="USD")
+    await fx.refresh_invoices(conn, TODAY, broken)
+    assert calls == ["EUR", "USD"]
+    conn.execute("DROP TABLE fx_rate")
+    await fx.refresh_invoices(conn, TODAY, broken)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_service_fetches_rates_before_linking(
+    service: Service, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    _account(service.conn)
+    today = service.now().date()
+    mail(service.conn, currency="EUR", issued=today.isoformat(), due=None)
+    mail(service.conn, "FV/TEST/1002/26", seller="Inny Dostawca", issued=today.isoformat())
+    foreign = buy(service.conn, "-400.00", day=today.isoformat())
+    zloty = buy(service.conn, "-100.00", "INNY DOSTAWCA", day=today.isoformat())
+
+    async def get(cur: str, start: date, end: date) -> dict[date, Decimal]:
+        if fails:
+            raise httpx.ConnectError("test")
+        return {end - timedelta(days=1): Decimal("4.0000")}
+
+    monkeypatch.setattr(fx, "fetch", get)
+    assert await service.import_invoices() == invoices.StoreResult(added=0, updated=0)
+    assert set(pairs(service.conn)) == ({zloty} if fails else {zloty, foreign})

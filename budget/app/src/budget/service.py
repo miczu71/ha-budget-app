@@ -138,7 +138,7 @@ class Service:
             )
         self.last_result = result
         self.link_lidl()
-        self.load_invoices()
+        await self.import_invoices()
         self.detect_series()
         await self.refresh()
         await self.refresh_calendar()
@@ -168,8 +168,22 @@ class Service:
     # --- faktury (M37) ------------------------------------------------------------------------
 
     def load_invoices(self) -> invoices.StoreResult | None:
-        """Import faktur z plików źródeł i dopasowanie do płatności; błąd nie zatrzymuje
-        synchronizacji."""
+        """Import faktur z plików źródeł i dopasowanie do płatności na zapisanych kursach; błąd nie
+        zatrzymuje synchronizacji."""
+        result = self._store_invoices()
+        if result is not None:
+            self.link_invoices()
+        return result
+
+    async def import_invoices(self) -> invoices.StoreResult | None:
+        """Jak `load_invoices`, ale przed dopasowaniem dociąga kursy NBP dla walut faktur."""
+        result = self._store_invoices()
+        if result is not None:
+            await fx.refresh_invoices(self.conn, self.now().date())
+            self.link_invoices()
+        return result
+
+    def _store_invoices(self) -> invoices.StoreResult | None:
         try:
             found = invoices.load(self.settings.invoices_dir)
             with ledger.transaction(self.conn):
@@ -182,7 +196,6 @@ class Service:
                 "Faktury: %d wczytanych, %d nowych, %d zmienionych",
                 len(found), result.added, result.updated,
             )  # fmt: skip
-        self.link_invoices()
         return result
 
     def link_invoices(self) -> None:

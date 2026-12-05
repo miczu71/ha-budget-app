@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.82.0
+
+**Automat łączy więcej faktur.** Zawsze tylko para jednoznaczna po obu stronach; „to nie ta faktura” odłącza.
+- Faktury P4 łączą się także z płatnością większą o stałą opłatę 1,99 zł.
+- Faktury „Autobahnen” są rozpoznawane przy płatnościach „ASFINAG”.
+- Faktura z poczty w obcej walucie łączy się z płatnością w złotych wskazującą sprzedawcę, od 3 dni przed do 3 dni
+  po wystawieniu, gdy kwota mieści się w 99–104% przeliczenia po kursie NBP sprzed dnia płatności.
+- Numer faktury z poczty (od 7 znaków, z cyframi) w tytule dowolnego wydatku łączy, gdy zgadza się też kwota —
+  także bez nazwy sprzedawcy, przy dowolnej dacie i dla faktur „do sprawdzenia”.
+- Płatność przez pośrednika (Allegro, PayPro, PayU, Przelewy24) łączy się z fakturą w złotych, która nie ma innego
+  kandydata, przy kwocie co do grosza.
+- W karcie transakcji faktura w obcej walucie pojawia się też po samej kwocie (±3 dni).
+- Przy synchronizacji dociągane są kursy NBP dla walut faktur; błąd sieci nie wstrzymuje importu.
+
 ## 0.81.0
 
 **Ręczne przypisywanie faktur.**

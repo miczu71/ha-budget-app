@@ -1,4 +1,5 @@
-"""Kurs średni NBP, tabela A (M26 E1) — wycena salda walutowego (EUR) w majątku netto.
+"""Kurs średni NBP, tabela A (M26 E1) — wycena salda walutowego (EUR) w majątku netto i dopasowanie
+faktur w obcej walucie do płatności w złotych.
 
 Odzyskane z wycofanego M23 (82ce0ff^), okrojone o część dla transakcji kartą. Kursy zapisane w
 `fx_rate` (migracja 020); API zwraca najwyżej `MAX_SPAN` dni na zapytanie.
@@ -22,6 +23,7 @@ URL = "https://api.nbp.pl/api/exchangerates/rates/A/{cur}/{start}/{end}/"
 MAX_SPAN = 93  # dni w jednym zapytaniu (limit NBP)
 LOOKBACK = 10  # dni wstecz szukania tabeli (weekend + święta)
 FRESH_DAYS = 4  # starsza tabela niż tyle dni = dociągnij nowe
+INVOICE_HISTORY = timedelta(days=200)  # zapas przed najstarszą fakturą w obcej walucie
 
 Fetch = Callable[[str, date, date], Awaitable[dict[date, Decimal]]]
 
@@ -88,6 +90,16 @@ class Rates:
             return None
         return self._mids[cur][i]
 
+    def reach(self, cur: str, start: date) -> date:
+        """Do którego dnia od `start` tabele idą bez przerwy dłuższej niż `LOOKBACK` dni (`start`,
+        gdy brak ich już na początku)."""
+        days = self._days.get(cur, [])
+        for day in days[bisect.bisect_left(days, start) :]:
+            if day - start > timedelta(days=LOOKBACK):
+                break
+            start = day
+        return start
+
 
 async def refresh(
     conn: sqlite3.Connection, day: date, get: Fetch | None = None, since: date | None = None
@@ -112,6 +124,33 @@ async def refresh(
             store(
                 conn, cur, await (get or fetch)(cur, since or day - timedelta(days=LOOKBACK), day)
             )
+        except Exception as exc:  # sieć, NBP, baza
+            log.warning("Kursy NBP %s nieudane: %s", cur, exc)
+
+
+async def refresh_invoices(conn: sqlite3.Connection, day: date, get: Fetch | None = None) -> None:
+    """Dociąga kursy walut faktur do `day`: od `INVOICE_HISTORY` przed najstarszą fakturą w danej
+    walucie, a gdy tabele są już zapisane — tylko od pierwszej przerwy albo końca. Nigdy nie rzuca —
+    brak kursu oznacza tylko fakturę bez dopasowania po kwocie."""
+    try:
+        rates = Rates(conn)
+        wanted = [
+            (str(cur), date.fromisoformat(oldest) - INVOICE_HISTORY)
+            for cur, oldest in conn.execute(
+                "SELECT currency, min(issued_on) FROM invoice "
+                "WHERE currency NOT IN ('PLN', '') AND issued_on IS NOT NULL "
+                "GROUP BY currency ORDER BY currency"
+            )
+        ]
+    except Exception:
+        log.exception("Kursy NBP: odczyt bazy nieudany")
+        return
+    for cur, start in wanted:
+        have = rates.reach(cur, start)
+        if have >= day - timedelta(days=FRESH_DAYS):
+            continue
+        try:
+            store(conn, cur, await (get or fetch)(cur, have, day))
         except Exception as exc:  # sieć, NBP, baza
             log.warning("Kursy NBP %s nieudane: %s", cur, exc)
 
