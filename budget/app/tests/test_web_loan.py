@@ -406,7 +406,7 @@ async def test_compare_before_first_installment_says_when_it_comes(
 def _tiles(page: str) -> str:
     """Blok `stats` karty porównania."""
     card = page.split('id="loan-compare-', 1)[1]
-    return card.split('<div class="stats">', 1)[1].split("<p", 1)[0]
+    return card.split('<div class="stats cmp-stats">', 1)[1].split("<p", 1)[0]
 
 
 @pytest.mark.parametrize(("margin", "word"), [("3", "więcej o"), ("2", "tyle samo")])

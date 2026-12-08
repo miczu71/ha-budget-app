@@ -11,7 +11,7 @@
   {% else %}
   <p class="small muted">Ten sam kapitał i dni rat co w tym kredycie; stopa i liczenie dni jak w starym kredycie. Porównujemy tylko odsetki.</p>
   <p class="small muted">Od kapitału {{ cmp.start_principal | money("PLN") }} na dzień {{ cmp.start_date.strftime('%d.%m.%Y') }}.</p>
-  <div class="stats">
+  <div class="stats cmp-stats">
     <div class="stat"><span class="stat-label">Do dziś</span>
       {% if past %}<span class="stat-value">{{ diff_words(cmp.saved_to_date) }}</span><span class="small muted">odsetki tego kredytu wobec starego</span>
       {% elif cmp.rows and not cmp.missing %}<span class="stat-value">{{ cmp.saved_to_date | money("PLN") }}</span><span class="small muted">pierwsza rata {{ cmp.rows[0].day.strftime('%d.%m.%Y') }}</span>
