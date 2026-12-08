@@ -13,7 +13,7 @@
 
 ## Status
 
-Etapy, `simplify`, review i poprawki po review zrobione 2026-12-08. Dalej: wydanie i weryfikacja na żywo.
+Wydane 2026-12-08 jako 0.85.0 (`8e3d0e9`): 2362 testy, ruff, mypy, CI zielone; add-on zaktualizowany. Dalej: weryfikacja panelu i dane na żywo.
 
 ## Znane ograniczenia
 
