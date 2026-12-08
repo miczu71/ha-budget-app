@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.86.0
+
+**Porównanie odsetek i pełny harmonogram w kalkulatorze nadpłaty.**
+- Kredyt: w edycji można wskazać zarchiwizowany kredyt („Porównaj odsetki z”). Karta pokazuje różnicę w odsetkach do
+  dziś i szacunek do końca przy dzisiejszych stopach, wykres narastająco i tabelę rat. Liczone są tylko odsetki,
+  dla tego samego kapitału i dni rat, ze stopą i liczeniem dni porównywanego kredytu.
+- Po ręcznej zmianie kapitału (np. po nadpłacie) karta nie podaje kwot; wyłączenie i ponowne włączenie porównania
+  liczy je od nowego kapitału.
+- Kalkulator nadpłaty: rozwijany harmonogram wszystkich rat po zmianach, z nadpłatą i różnicą raty.
+
 ## 0.85.0
 
 **Kredyt na POLSTR 1M i nawigacja w grupach.**

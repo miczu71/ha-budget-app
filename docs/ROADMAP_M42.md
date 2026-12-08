@@ -10,10 +10,9 @@ Warunki kredytów użytkownika nie trafiają do repo; testy na danych syntetyczn
 - E2 ✅ `ec595e8` — karta porównania (verifier ACCEPT). Pełny pytest po scaleniu: 2384 passed, ruff czysto.
 - M42-release 🔶 — `simplify` ✅ `40f36d3` (2386 passed, ruff/mypy czysto); recenzje i sprawdzenie w przeglądarce
   zrobione. Harmonogram w kalkulatorze liczy teraz różnicę względem `loan.schedule` (bez `Result.plain`).
-- M42-release-fix ⬜ — poprawki z recenzji (`PLAN_M42_release_fix.md`) → `release` 0.86.0 → na żywo. Najpierw:
-  - ręczna korekta kapitału (nadpłata) zawyża albo po cichu zeruje porównanie → komunikat zamiast kwoty;
-  - różne miesiące spłaty gubią raty z „Do końca”; dni porównania na końcu `wanted`; notowania po zapisie od razu;
-  - błąd odczytu wskaźnika porównania do dzwonka; kafle i oś wykresu na telefonie; odmiana „rat”; brakujące testy.
+- M42-release-fix ✅ `9224e51` (verifier ACCEPT) + druga runda po code-review; 2423 passed, ruff/mypy czysto.
+  Punkt startu porównania jest zapisywany w 041; `PLAN_M42_release_fix.md`.
+- Wydanie 0.86.0 🔶 — tag i weryfikacja na żywo.
 
 ## Kontekst
 Ogólnie: kredyt można porównać z innym, zarchiwizowanym. Cel: widzieć narastająco różnicę
