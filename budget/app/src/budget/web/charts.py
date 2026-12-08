@@ -12,10 +12,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from budget.flow import Flow
 from budget.forecast import Event
 from budget.spending import MainLine, MonthTotals, shift_months
+
+if TYPE_CHECKING:
+    from budget.loan_compare import Row
 
 PALETTE = 8  # liczba kolorów kategorii w tokenach `--chart-1…8`
 ZERO = Decimal(0)
@@ -547,6 +551,85 @@ def rate_chart(series: dict[str, dict[date, Decimal]], today: date, key: str) ->
             },
             separators=(",", ":"),
         ),
+    )
+
+
+# --- porównanie odsetek kredytów (M42 E2) ----------------------------------------------------
+
+CMP_LABELS = ("Ten kredyt", "Stary kredyt")  # linia nowego i bazy; kolory jak w RATE_COLORS
+
+
+@dataclass(frozen=True)
+class CompareLine:
+    label: str
+    color: str
+    points: str  # zrealizowane raty
+    forecast: str  # prognoza od ostatniej zrealizowanej raty, rysowana przerywaną kreską
+    end: tuple[float, float]  # kropka na ostatniej racie
+    last: Decimal  # odsetki narastająco do końca
+
+
+@dataclass(frozen=True)
+class CompareChart:
+    lines: list[CompareLine]
+    ticks: list[Tick]
+    x_labels: list[tuple[float, str, str]]  # x, napis, `text-anchor`
+    width: int = FC_WIDTH
+    height: int = FC_HEIGHT
+    plot_left: float = LEFT
+    plot_right: float = FC_WIDTH - RIGHT
+    baseline: float = FC_HEIGHT - BOTTOM
+
+
+def compare_chart(rows: Sequence[Row], today: date) -> CompareChart | None:
+    """Odsetki narastająco: nowy kredyt i stary (`total_new`, `total_base`) na osi czasu rat.
+    Raty po `today` to prognoza. None: nie ma rat do rysowania."""
+    if not rows:
+        return None
+    start, end = rows[0].day, rows[-1].day
+    span = max((end - start).days, 1)
+    plot_w = FC_WIDTH - RIGHT - LEFT
+    plot_h = FC_HEIGHT - TOP - BOTTOM
+    series = (
+        (CMP_LABELS[0], RATE_COLORS[0], [(r.day, r.total_new) for r in rows]),
+        (CMP_LABELS[1], RATE_COLORS[1], [(r.day, r.total_base) for r in rows]),
+    )
+    values = [float(v) for _, _, line in series for _, v in line]
+    low, high = min(0.0, min(values)), max(values)
+    top = high + max(high - low, 1.0) * 0.08  # zapas nad najwyższą wartością
+
+    def x_at(d: date) -> float:
+        return LEFT + (d - start).days / span * plot_w
+
+    def y_at(value: float) -> float:
+        return TOP + (top - value) / (top - low) * plot_h
+
+    def points(line: list[tuple[date, Decimal]]) -> str:
+        return " ".join(f"{x_at(d):.1f},{y_at(float(v)):.1f}" for d, v in line)
+
+    lines = []
+    for label, color, line in series:
+        done = [(d, v) for d, v in line if d <= today]
+        ahead = [(d, v) for d, v in line if d > today]
+        forecast = done[-1:] + ahead if ahead else []
+        last_day, last_value = line[-1]
+        lines.append(
+            CompareLine(
+                label,
+                color,
+                points(done),
+                points(forecast),
+                (x_at(last_day), y_at(float(last_value))),
+                last_value,
+            )
+        )
+    return CompareChart(
+        lines=lines,
+        ticks=[Tick(_compact(v), y_at(v)) for v in sorted({low, high})],
+        x_labels=[
+            (x_at(start), f"{start:%d.%m.%y}", "start"),
+            (x_at(end), f"{end:%d.%m.%y}", "end"),
+        ],
     )
 
 

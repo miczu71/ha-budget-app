@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
-from budget import loan, loan_sim, money, rate_history, savings
+from budget import loan, loan_compare, loan_sim, money, rate_history, savings
 from budget.ledger import transaction
 from budget.loan import Scenario
 from budget.recurring import series as S
@@ -42,10 +42,21 @@ def router(panel: Panel) -> APIRouter:
         loans = loan.all_loans(conn)
         today = panel.service.now().date()
         schedules = {lo.id: loan.schedule(lo) for lo in loans}
+        comparisons = {lo.id: loan_compare.compare(conn, lo, today) for lo in loans}
         return panel.render(
             request,
             "loan.html",
             today=today,
+            comparisons=comparisons,
+            compare_names={
+                lo.id: loan.get(conn, lo.compare_loan_id).name
+                for lo in loans
+                if lo.compare_loan_id is not None
+            },
+            compare_charts={
+                lid: charts.compare_chart(c.rows, today) if c else None
+                for lid, c in comparisons.items()
+            },
             forecasts={lo.id: loan_sim.forecast(conn, lo, today) for lo in loans},
             pendings={lo.id: loan_sim.pending(conn, lo, today) for lo in loans},
             repriced={lo.id: next(reversed(loan.reprices(conn, lo.id)), None) for lo in loans},

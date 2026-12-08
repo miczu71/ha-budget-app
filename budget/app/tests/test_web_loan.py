@@ -13,7 +13,8 @@ from budget import loan, wibor
 from budget.service import Service
 from budget.storage import db
 
-from .test_loan import _series
+from .test_loan import _series, make
+from .test_loan_compare import daily, history, old_loan
 from .test_web import INGRESS, _client
 
 __all__ = ["service"]
@@ -315,3 +316,53 @@ async def test_form_saves_compare_loan_and_keeps_it_on_edit(
     assert "samym sobą" in (await client.get("/loan")).text
     await client.post("/loan/2", data={**NEW, "compare_loan_id": ""})
     assert loan.get(service.conn, 2).compare_loan_id is None
+
+
+def _compare_setup(service: Service, now: datetime, **old: object) -> None:
+    """Stary kredyt (zarchiwizowany) i nowy z marżą 1 zamiast 2; WIBOR 3M od 1 stycznia."""
+    old_id = old_loan(service.conn, **old)
+    make(service.conn, name="Nowy", margin="1", compare_loan_id=str(old_id))
+    history(service.conn, daily(date(2026, 1, 1), now.date()))
+
+
+async def test_compare_card_shows_difference_and_chart(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    _compare_setup(service, now)
+    page = (await client.get("/loan")).text
+    assert "Odsetki: porównanie z „Stary”" in page
+    assert "Do dziś" in page and "mniej o" in page and "Do końca" in page
+    assert 'class="bars cmp-svg"' in page and "cmp-forecast" in page  # wykres z prognozą
+    assert "Raty: odsetki teraz" in page and "prognoza" in page
+
+
+async def test_compare_card_is_missing_without_compare_loan(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "now", lambda: datetime(2026, 6, 15, 7))
+    make(service.conn, name="Sam")
+    assert "Odsetki: porównanie" not in (await client.get("/loan")).text
+
+
+async def test_compare_problem_replaces_the_card(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    _compare_setup(service, now, rate_reset_date=None)
+    page = (await client.get("/loan")).text
+    assert "nie ma daty zmiany oprocentowania" in page
+    assert "Odsetki: porównanie z" in page and "Do dziś" not in page and "cmp-svg" not in page
+
+
+async def test_compare_before_first_installment_says_when_it_comes(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 1, 10, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    _compare_setup(service, now)
+    page = (await client.get("/loan")).text
+    assert "pierwsza rata 20.02.2026 jeszcze przed nami" in page
+    assert "Do dziś" in page and "cmp-forecast" in page
