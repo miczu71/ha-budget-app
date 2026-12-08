@@ -1,3 +1,4 @@
+{% from "_loan_macros.html" import inst_row %}
 {% if error %}
 <p class="small warn-text" role="alert">{{ error }}</p>
 {% elif not sim %}
@@ -19,6 +20,11 @@
 {% if not idle %}
 <p class="small muted">Stan na {{ sim.horizon_end.isoformat() | pldate }}{% if months is none %} (koniec kredytu){% endif %}: kapitał kredytu minus saldo konta to {{ (-sim.wealth_overpay) | money("PLN") }} przy nadpłacie i {{ (-sim.wealth_save) | money("PLN") }} przy oszczędzaniu (mniej = lepiej). W obu wariantach co miesiąc wydajesz tyle samo; co kredyt zabiera mniej, ląduje na koncie.{% if sim.savings_gross == 0 %} Konto bez stopy liczy się jako 0%, wpisz stopę oszczędności.{% endif %}</p>
 {% endif %}
+<details class="piggy-new"{{ ' open' if schedule_open }} ontoggle="var f=document.getElementById('{{ form_id }}');f.elements.schedule.value=this.open?'1':'0';if(this.open!==(this.dataset.was==='1')){this.dataset.was=this.open?'1':'0';htmx.trigger(f,'change')}" data-was="{{ '1' if schedule_open else '0' }}">
+  <summary>Harmonogram rat po zmianach ({{ sim.scen.rows | length }} rat{{ ', ostatnia ' ~ sim.scen.payoff.strftime('%m.%Y') if sim.scen.payoff }})</summary>
+  {% if schedule_open %}<ul class="rows loan-rows">{% for i in sim.scen.rows %}{% set ref = sim.plain.rows | selectattr('day', 'equalto', i.day) | first %}
+    {{ inst_row(i, ref, true) }}{% endfor %}</ul>{% endif %}
+</details>
 <details class="wibor-table"{{ ' open' if table_open }} ontoggle="var f=document.getElementById('{{ form_id }}');f.elements.table.value=this.open?'1':'0';if(this.open!==(this.dataset.was==='1')){this.dataset.was=this.open?'1':'0';htmx.trigger(f,'change')}" data-was="{{ '1' if table_open else '0' }}">
   <summary>Porównaj warianty przy innym {{ index_label }}</summary>
   <p class="small muted">W komórce: rata, miesiąc spłaty, odsetki do końca.

@@ -1,7 +1,5 @@
 {% extends "base.html" %}
-{% macro inst_row(i) %}
-<li><div class="row"><span class="row-date">{{ i.day.strftime('%d.%m.%y') }}</span><span class="row-title">odsetki {{ i.interest | money("PLN") }}, kapitał {{ i.principal | money("PLN") }}</span><span class="row-amount">{{ i.payment | money("PLN") }}</span></div></li>
-{% endmacro %}
+{% from "_loan_macros.html" import inst_row %}
 {% macro convention(label, name, choices, current) %}
 <label>{{ label }}
   <select name="{{ name }}" data-by-index>
@@ -164,7 +162,7 @@
       <label>Oprocentowanie oszczędności (% rocznie)<input name="savings_rate" inputmode="decimal" size="6" placeholder="{{ 'z konta ' ~ account.name if account else 'np. 4,5' }}"></label>
     </div>
     <p class="small muted">Z tym oprocentowaniem porównujemy nadpłatę (zysk po podatku Belki). Puste = {{ 'konto „' ~ account.name ~ '” (z promocją, jeśli ją ma)' if account else '0%' }}.</p>
-    <input type="hidden" name="table" value="0"><input type="hidden" name="wibor_step" value="1">
+    <input type="hidden" name="table" value="0"><input type="hidden" name="wibor_step" value="1"><input type="hidden" name="schedule" value="0">
     {% if account and account.promo_rate is not none %}<label class="check"><input type="checkbox" name="always_promo" value="1"> Zakładam, że zawsze załapię promocję ({{ account.promo_rate }}% przez cały horyzont, do limitu kwoty)</label>{% endif %}
   </form>
   <div id="calc-out-{{ lo.id }}" class="calc-out" aria-live="polite"></div>

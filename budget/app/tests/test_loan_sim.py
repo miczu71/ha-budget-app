@@ -265,3 +265,14 @@ def test_wibor_ignores_a_quote_much_older_than_the_fixing_day(
     lo = loan.get(conn, make(conn, rate_reset_date="2026-03-09"))
     quotes(conn, {quote_day: "5.00"})
     assert (loan_sim.pending(conn, lo, date(2026, 4, 15)) is not None) is final
+
+
+def test_plain_schedule_ignores_the_scenario(conn: sqlite3.Connection) -> None:
+    lo = lo_of(conn)
+    same = loan_sim.simulate(lo, Scenario(), TODAY, NO_SAVINGS)
+    assert same is not None and same.plain.rows == same.scen.rows
+    sim = loan_sim.simulate(lo, Scenario(monthly=Decimal("1000")), TODAY, NO_SAVINGS)
+    assert sim is not None
+    assert sim.plain.rows == same.plain.rows
+    assert any(r.extra > 0 for r in sim.scen.rows)
+    assert all(r.extra == 0 for r in sim.plain.rows)

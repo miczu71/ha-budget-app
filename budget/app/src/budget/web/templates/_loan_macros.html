@@ -1,0 +1,3 @@
+{% macro inst_row(i, ref=None, diff=False) %}
+<li><div class="row"><span class="row-date">{{ i.day.strftime('%d.%m.%y') }}</span><span class="row-title">odsetki {{ i.interest | money("PLN") }}, kapitał {{ i.principal | money("PLN") }}{% if diff %}{% if i.extra > 0 %}, nadpłata {{ i.extra | money("PLN") }}{% endif %}, saldo {{ i.balance | money("PLN") }}{% if ref and i.payment != ref.payment %}{% set d = i.payment - ref.payment %}, rata {{ "+" if d > 0 else "−" }}{{ (d if d > 0 else -d) | money("PLN") }}{% endif %}{% endif %}</span><span class="row-amount">{{ i.payment | money("PLN") }}</span></div></li>
+{% endmacro %}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from datetime import date, datetime
 
@@ -278,3 +279,19 @@ async def test_series_of_another_loan_rejects_the_whole_form(
     await client.post("/loan", data={**second, "series_id": ""})
     await client.post("/loan/2", data={**second, "margin": "1"})
     assert str(loan.get(service.conn, 2).margin) == "2.00"
+
+
+async def test_calc_schedule_lists_all_rates_after_changes(client: httpx.AsyncClient) -> None:
+    await client.post("/loan", data=NEW)
+    closed = (await client.get("/loan/1/calc?monthly=1000&schedule=0")).text
+    assert "Harmonogram rat po zmianach" in closed and "row-date" not in closed
+    assert 'class="piggy-new" ontoggle' in closed and 'piggy-new" open' not in closed
+    opened = (await client.get("/loan/1/calc?monthly=1000&schedule=1")).text
+    head = re.search(r"Harmonogram rat po zmianach \((\d+) rat, ostatnia (\d\d\.\d{4})\)", opened)
+    assert head is not None and head.group(2) != "01.2100"  # nadpłata skraca kredyt
+    assert opened.count('class="row-date"') == int(head.group(1)) < 12
+    assert "nadpłata" in opened and "saldo" in opened
+    no_change = (await client.get("/loan/1/calc?schedule=1")).text
+    assert no_change.count('class="row-date"') == 12 and "nadpłata" not in no_change
+    assert "ostatnia 01.2100" in no_change
+    assert "−" not in no_change  # bez nadpłaty rata taka sama jak w banku

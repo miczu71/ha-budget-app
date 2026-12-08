@@ -147,6 +147,7 @@ def router(panel: Panel) -> APIRouter:
             if step not in loan_sim.STEPS:
                 step = loan_sim.STEPS[0]
             table_open = q.get("table") == "1"
+            schedule_open = q.get("schedule") == "1"
             table = loan_sim.variants(lo, scen, today, step) if sim and table_open else []
         except (loan.LoanError, money.AmountError, ValueError) as exc:
             return panel.partial(
@@ -159,6 +160,7 @@ def router(panel: Panel) -> APIRouter:
             sim=sim,
             table=table,
             table_open=table_open,
+            schedule_open=schedule_open,
             step=step,
             scen=scen,
             months=months,
