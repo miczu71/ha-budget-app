@@ -8,10 +8,15 @@ Warunki kredytów użytkownika nie trafiają do repo; testy na danych syntetyczn
 - E1 ✅ `8a11212` — silnik porównania (verifier ACCEPT). Dodane względem planu: zmiana obowiązująca w dniu startu
   bez zapisanego notowania bierze stawkę ze starego kredytu (historia WIBOR 3M wstecz ma tylko końce miesięcy).
 - E2 ✅ `ec595e8` — karta porównania (verifier ACCEPT). Pełny pytest po scaleniu: 2384 passed, ruff czysto.
-- M42-release ⬜ — `simplify` → `code-review` + recenzenci → sprawdzenie w przeglądarce → `release` 0.86.0 → na żywo.
+- M42-release 🔶 — `simplify` ✅ `40f36d3` (2386 passed, ruff/mypy czysto); recenzje i sprawdzenie w przeglądarce
+  zrobione. Harmonogram w kalkulatorze liczy teraz różnicę względem `loan.schedule` (bez `Result.plain`).
+- M42-release-fix ⬜ — poprawki z recenzji → `release` 0.86.0 → na żywo. Najpierw:
+  - ręczna korekta kapitału (nadpłata) zawyża albo po cichu zeruje porównanie → komunikat zamiast kwoty;
+  - różne miesiące spłaty gubią raty z „Do końca”; dni porównania na końcu `wanted`; notowania po zapisie od razu;
+  - błąd odczytu wskaźnika porównania do dzwonka; kafle i oś wykresu na telefonie; odmiana „rat”; brakujące testy.
 
 ## Kontekst
-Po M41 aktywny jest kredyt na POLSTR 1M, a poprzedni (WIBOR 3M) jest zarchiwizowany. Użytkownik chce widzieć,
+Kredyt można porównać z wcześniejszym, zarchiwizowanym (inny wskaźnik). Cel: widzieć,
 ile zmiana kredytu oszczędza na odsetkach, narastająco. Decyzje z wywiadu (2026-12-08):
 - **Baza porównania:** ten sam kapitał startowy i te same daty rat co nowy kredyt; różni się tylko stopa:
   WIBOR 3M + marża poprzedniego kredytu, zmiana co `reset_months` poprzedniego od jego `rate_reset_date`,
