@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
+
+import pytest
 
 from budget import forecast
 from budget.categorize.rules import Conditions
@@ -165,3 +168,33 @@ def test_override_moves_due_and_matches_payment_to_new_day() -> None:
     other = sch.month_view([s], {}, date(2026, 11, 1), date(2026, 10, 9), overrides=moved)
     assert other.rows[0].due == date(2026, 11, 24)  # nadpisanie dotyczy tylko swojego miesiąca
     assert not other.rows[0].manual
+
+
+# --- start serii i kwota z harmonogramu kredytu (M41 E3) ----------------------------------------
+
+
+def test_no_due_before_start_month() -> None:
+    s = replace(make(anchor=10), start_month=date(2026, 11, 1))
+    assert sch.due_date(s, [], OCT) is None
+    assert sch.due_date(s, [], date(2026, 11, 1)) == date(2026, 11, 10)
+    assert view([s], {}, date(2026, 10, 20)).rows == []
+    assert sch.next_due(s, [], date(2026, 10, 1)) == date(2026, 11, 10)
+    paid = [tx(1, date(2026, 11, 10))]
+    assert [d.due for d in sch.history(s, paid, date(2026, 11, 20))] == [date(2026, 11, 10)]
+
+
+PLAN = {1: {date(2026, 10, 1): Decimal("80.00"), date(2026, 11, 1): Decimal("120.00")}}
+
+
+@pytest.mark.parametrize(
+    ("month", "amount"),
+    [
+        (date(2026, 9, 1), "80.00"),  # przed pierwszym wierszem
+        (date(2026, 10, 1), "80.00"),
+        (date(2026, 11, 1), "120.00"),
+        (date(2026, 12, 1), "100.00"),  # po ostatnim: kwota serii
+    ],
+)
+def test_loan_month_amount_replaces_expected(month: date, amount: str) -> None:
+    v = sch.month_view([make(), make(2)], {}, month, month, plans=PLAN)
+    assert [d.series.expected_amount for d in v.rows] == [Decimal(amount), Decimal("100.00")]

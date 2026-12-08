@@ -6,15 +6,16 @@ przez tokeny motywu, więc kod nic nie wie o palecie.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from budget.flow import Flow
 from budget.forecast import Event
-from budget.spending import MainLine, MonthTotals
+from budget.spending import MainLine, MonthTotals, shift_months
 
 PALETTE = 8  # liczba kolorów kategorii w tokenach `--chart-1…8`
 ZERO = Decimal(0)
@@ -431,6 +432,121 @@ def networth_line(rows: Sequence[tuple[date, Decimal, bool]]) -> NetChart:
         zero_y=y_at(0.0) if lo <= 0.0 <= hi else None,
         ticks=[Tick(_signed_compact(v), y_at(v)) for v in (min(values), max(values))],
         x_labels=[(dots[0].x, _month_label(rows[0][0])), (dots[-1].x, _month_label(rows[-1][0]))],
+    )
+
+
+# --- stopy procentowe (M41 E5) ----------------------------------------------------------------
+
+RATE_RANGES: dict[str, tuple[str, int | None]] = {  # klucz → (napis, miesiące; None = wszystko)
+    "1m": ("1M", 1),
+    "3m": ("3M", 3),
+    "6m": ("6M", 6),
+    "1y": ("1R", 12),
+    "3y": ("3L", 36),
+    "5y": ("5L", 60),
+    "all": ("Wszystko", None),
+}
+RATE_DEFAULT = "1y"
+RATE_LEFT = 38  # miejsce na etykiety osi Y
+RATE_COLORS = ("c4", "c1")
+
+
+@dataclass(frozen=True)
+class RateLine:
+    label: str
+    color: str
+    points: str
+    end: tuple[float, float] | None  # kropka na ostatnim notowaniu (widać też pojedyncze)
+    last: str  # ostatnia stawka albo „—”
+
+
+@dataclass(frozen=True)
+class RateChart:
+    lines: list[RateLine]
+    ticks: list[Tick]
+    x_labels: list[tuple[float, str, str]]  # x, napis, `text-anchor`
+    start: date
+    end: date
+    data: str  # JSON dla odczytu po najechaniu (`rate-chart.js`)
+    width: int = FC_WIDTH
+    height: int = FC_HEIGHT
+    plot_left: float = RATE_LEFT
+    plot_right: float = FC_WIDTH - RIGHT
+    baseline: float = FC_HEIGHT - BOTTOM
+
+
+def _rate(value: Decimal) -> str:
+    return str(value).replace(".", ",")
+
+
+def rate_chart(series: dict[str, dict[date, Decimal]], today: date, key: str) -> RateChart | None:
+    """Linie stóp (nazwa → notowania) w zakresie `key`; oś X proporcjonalna do czasu. Ostatnie
+    notowanie sprzed zakresu stoi na lewej krawędzi. None: nie ma czego rysować."""
+    rows = [sorted((d, v) for d, v in s.items() if d <= today) for s in series.values()]
+    if not any(rows):
+        return None
+    months = RATE_RANGES.get(key, RATE_RANGES[RATE_DEFAULT])[1]
+    start = shift_months(today, -months) if months else min(r[0][0] for r in rows if r)
+    span = max((today - start).days, 1)
+    shown: list[list[tuple[date, Decimal]]] = []
+    reads: list[list[tuple[int, str]]] = []
+    for row in rows:
+        before = [v for d, v in row if d < start]
+        inside = [(d, v) for d, v in row if d >= start]
+        carried = [(start, before[-1])] if before else []
+        shown.append(carried + inside)
+        # do odczytu: z prawdziwą datą także to sprzed zakresu
+        reads.append([((d - start).days, _rate(v)) for d, v in row[max(len(before) - 1, 0) :]])
+    values = [float(v) for line in shown for _, v in line]
+    low, high = min(values), max(values)
+    pad = ((high - low) or 1.0) * 0.08
+    plot_w = FC_WIDTH - RIGHT - RATE_LEFT
+    plot_h = FC_HEIGHT - TOP - BOTTOM
+
+    def x_at(d: date) -> float:
+        return RATE_LEFT + (d - start).days / span * plot_w
+
+    def y_at(value: float) -> float:
+        return TOP + (high + pad - value) / (high - low + 2 * pad) * plot_h
+
+    lines = []
+    for label, color, line in zip(series, RATE_COLORS, shown, strict=True):
+        xy = [(x_at(d), y_at(float(v))) for d, v in line]
+        lines.append(
+            RateLine(
+                label,
+                color,
+                " ".join(f"{x:.1f},{y:.1f}" for x, y in xy),
+                xy[-1] if xy else None,
+                _rate(line[-1][1]) if line else "—",
+            )
+        )
+
+    def day_label(d: date) -> str:
+        return f"{d:%d.%m}" if span <= 200 else _month_label(d)
+
+    middle = start + timedelta(days=span // 2)
+    levels = (low, (low + high) / 2, high) if high > low else (low,)
+    return RateChart(
+        lines=lines,
+        ticks=[Tick(f"{v:.2f}%".replace(".", ","), y_at(v)) for v in levels],
+        x_labels=[
+            (x_at(start), day_label(start), "start"),
+            (x_at(middle), day_label(middle), "middle"),
+            (x_at(today), day_label(today), "end"),
+        ],
+        start=start,
+        end=today,
+        data=json.dumps(
+            {
+                "start": start.isoformat(),
+                "span": span,
+                "left": RATE_LEFT,
+                "right": FC_WIDTH - RIGHT,
+                "series": reads,
+            },
+            separators=(",", ":"),
+        ),
     )
 
 

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
-from budget import loan, loan_sim, money, savings
+from budget import loan, loan_sim, money, rate_history, savings
+from budget.ledger import transaction
 from budget.loan import Scenario
 from budget.recurring import series as S
+from budget.web import charts
 from budget.web.common import Panel
 
 ZERO = money.ZERO
@@ -19,6 +22,20 @@ ZERO = money.ZERO
 def router(panel: Panel) -> APIRouter:
     r = APIRouter()
     conn = panel.conn
+
+    def rates(key: str, loans: list[loan.Loan]) -> dict[str, Any]:
+        """Kontekst karty z wykresem stóp (M41 E5)."""
+        key = key if key in charts.RATE_RANGES else charts.RATE_DEFAULT
+        series = {label: rate_history.quotes(conn, i) for i, label in loan.INDEXES.items()}
+        return {
+            "rate_range": key,
+            "rate_ranges": charts.RATE_RANGES,
+            "rate_chart": charts.rate_chart(series, panel.service.now().date(), key),
+            "rate_failed": [
+                label for i, label in loan.INDEXES.items() if rate_history.error(conn, i)
+            ],
+            "rate_loans": [(lo.name, loan.INDEXES[lo.reference_index]) for lo in loans],
+        }
 
     @r.get("/loan", response_class=HTMLResponse)
     async def loan_page(request: Request, edit: int | None = None) -> HTMLResponse:
@@ -31,6 +48,9 @@ def router(panel: Panel) -> APIRouter:
             today=today,
             forecasts={lo.id: loan_sim.forecast(conn, lo, today) for lo in loans},
             pendings={lo.id: loan_sim.pending(conn, lo, today) for lo in loans},
+            repriced={lo.id: next(reversed(loan.reprices(conn, lo.id)), None) for lo in loans},
+            next_reprices={lo.id: loan_sim.next_reprice(lo, today) for lo in loans},
+            rate_alert_pp=panel.service.settings.loan_rate_alert_pp,
             rows=[
                 (lo, loan.summary(lo, schedules[lo.id], today), schedules[lo.id]) for lo in loans
             ],
@@ -38,27 +58,44 @@ def router(panel: Panel) -> APIRouter:
             account=next(iter(savings.all_accounts(conn)), None),
             edit=next((lo for lo in loans if lo.id == edit), None),
             kinds=loan.KINDS,
+            indexes=loan.INDEXES,
+            reset_choices=loan.RESET_CHOICES,
+            day_counts=loan.DAY_COUNTS,
+            roundings=loan.ROUNDINGS,
+            **rates(charts.RATE_DEFAULT, loans),
         )
+
+    @r.get("/loan/rates", response_class=HTMLResponse)
+    async def loan_rates(request: Request) -> HTMLResponse:
+        """Wykres stóp dla wybranego zakresu (htmx)."""
+        key = request.query_params.get("range", "")
+        return panel.partial(request, "_rate_chart.html", **rates(key, loan.all_loans(conn)))
 
     async def save(request: Request, loan_id: int | None) -> Response:
         field = {k: str(v) for k, v in (await request.form()).items()}
         try:
-            saved_id = loan.save(
-                conn,
-                loan_id=loan_id,
-                name=field.get("name", ""),
-                principal=field.get("principal"),
-                principal_date=field.get("principal_date"),
-                reference_rate=field.get("reference_rate"),
-                margin=field.get("margin"),
-                installment_kind=field.get("installment_kind", ""),
-                last_payment_date=field.get("last_payment_date"),
-                payment_day=field.get("payment_day"),
-                installment=field.get("installment"),
-                rate_reset_date=field.get("rate_reset_date"),
-            )
-            sid = field.get("series_id", "")
-            loan.set_series(conn, saved_id, int(sid) if sid.isdigit() else None)
+            with transaction(conn):  # odrzucona seria nie zostawia kredytu zapisanego w połowie
+                saved_id = loan.save(
+                    conn,
+                    loan_id=loan_id,
+                    name=field.get("name", ""),
+                    principal=field.get("principal"),
+                    principal_date=field.get("principal_date"),
+                    reference_rate=field.get("reference_rate"),
+                    margin=field.get("margin"),
+                    installment_kind=field.get("installment_kind", ""),
+                    last_payment_date=field.get("last_payment_date"),
+                    payment_day=field.get("payment_day"),
+                    installment=field.get("installment"),
+                    rate_reset_date=field.get("rate_reset_date"),
+                    reference_index=field.get("reference_index"),
+                    reset_months=field.get("reset_months"),
+                    day_count=field.get("day_count"),
+                    round_installment=field.get("round_installment"),
+                    first_payment_date=field.get("first_payment_date"),
+                )
+                sid = field.get("series_id", "")
+                loan.set_series(conn, saved_id, int(sid) if sid.isdigit() else None)
         except (loan.LoanError, S.SeriesError) as exc:
             back = f"/loan?edit={loan_id}" if loan_id else "/loan"
             return panel.redirect(request, back, str(exc), "error")
@@ -88,13 +125,14 @@ def router(panel: Panel) -> APIRouter:
             if variant not in ("shorten", "lower"):
                 raise loan.LoanError("Wybierz wariant: skrócenie okresu albo niższa rata.")
             since = date.fromisoformat(q["since"]) if q.get("since") else None
+            margin = q.get("margin", "").strip()  # stopa do 5 miejsc, nie kwota
             scen = Scenario(
                 lump=min(max(amount("lump") or ZERO, ZERO), principal),
                 monthly=max(amount("monthly") or ZERO, ZERO),
                 variant=variant,
                 wibor_delta=amount("wibor_delta") or ZERO,
                 wibor_from=since,
-                margin=amount("margin"),
+                margin=loan.parse_percent(margin, "marżę") if margin else None,
                 margin_from=since,
             )
             accounts = savings.all_accounts(conn)
@@ -124,6 +162,7 @@ def router(panel: Panel) -> APIRouter:
             step=step,
             scen=scen,
             months=months,
+            index_label=loan.INDEXES[lo.reference_index],
             form_id=f"calc-form-{loan_id}",
         )
 

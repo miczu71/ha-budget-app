@@ -16,7 +16,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, Response
 from starlette.datastructures import FormData
 
-from budget import forecast, money, piggy
+from budget import forecast, loan, money, piggy
 from budget.categorize.rules import Conditions, Rule, RuleError, TextCondition
 from budget.ledger import transaction
 from budget.recurring import changes, schedule
@@ -119,6 +119,7 @@ def router(panel: Panel) -> APIRouter:
             rejected=len(by_status["rejected"]),
             mv=schedule.for_month(snap, start, today),
             changes=changes.for_db(snap, today),
+            loan_series={lo.series_id for lo in loan.all_loans(conn)},
             label=month_label(start),
             prev_month=add_months(start, -1),
             prev_label=month_label(add_months(start, -1)),
@@ -137,10 +138,8 @@ def router(panel: Panel) -> APIRouter:
             S.parse_amount(str(form.get("expected_amount") or "")),
             S.parse_amount(str(form.get("tolerance") or "")),
         )
-        try:
-            anchor = int(str(form.get("anchor_day") or ""))
-        except ValueError:
-            anchor = None
+        anchor = S.parse_anchor_day(str(form.get("anchor_day") or ""))
+        start = S.parse_start_month(str(form.get("start_month") or ""))
         s = Series(
             id=0,
             name=name,
@@ -155,6 +154,7 @@ def router(panel: Panel) -> APIRouter:
             group_key=None,
             created_at="",
             decided_at=None,
+            start_month=start,
         )
         return s, cond
 
@@ -210,6 +210,7 @@ def router(panel: Panel) -> APIRouter:
                 expected=s.expected_amount,
                 tolerance=s.tolerance,
                 anchor_day=s.anchor_day,
+                start_month=s.start_month,
                 status="active",
                 origin="manual",
                 key=key,
@@ -254,6 +255,9 @@ def router(panel: Panel) -> APIRouter:
                 expected=S.parse_amount(str(form.get("expected_amount") or "")),
                 tolerance=S.parse_amount(str(form.get("tolerance") or "")),
                 activate=form.get("confirm") is not None,
+                # brak pola (stara strona w cache) = bez zmian
+                anchor_day=str(form["anchor_day"]) if "anchor_day" in form else None,
+                start_month=str(form["start_month"]) if "start_month" in form else None,
             )
         except (SeriesError, RuleError) as exc:
             return panel.redirect(request, back, str(exc), "error")

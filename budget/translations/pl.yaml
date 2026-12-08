@@ -41,6 +41,9 @@ configuration:
   forecast_buffer:
     name: Bufor prognozy (zł)
     description: Najniższe wolne środki przed wypłatą poniżej tej kwoty są zaznaczone w sekcji „Do wypłaty” na Podsumowaniu. 0 = ostrzeżenie dopiero poniżej zera.
+  loan_rate_alert_pp:
+    name: Próg powiadomienia o stopie kredytu (p.p.)
+    description: Kredyt POLSTR 1M — powiadomienie, gdy wskaźnik w trakcie okresu odbiegnie od stawki kredytu o tyle punktów procentowych. Domyślnie 0,1; 0 = wyłączone. Wymaga usługi podsumowań.
   currency:
     name: Waluta budżetu
   month_start_day:

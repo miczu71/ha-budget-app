@@ -21,7 +21,10 @@ Zasady (`docs/PLAN_M5a.md`, decyzja 13 w `docs/ROADMAP.md`):
 - serie cykliczne (M5b E4, decyzja 4, `docs/PLAN_M5b_E4.md`): aktywna seria wydatkowa wchodzi
   do stałych kwotą oczekiwaną w przeliczeniu na miesiąc, a jej transakcje wypadają z „wydane”,
   median i „poza pulą” (bez podwójnego liczenia). Wyjątek: seria, której ostatnia transakcja
-  ma kategorię z grupy oszczędności, przychodów albo „poza budżetem” — nie zmienia puli.
+  ma kategorię z grupy oszczędności, przychodów albo „poza budżetem” — nie zmienia puli;
+- start serii i raty kredytu (M41 E3): przed `start_month` seria nie wchodzi do puli miesiąca,
+  seria rat aktywnego kredytu wchodzi ratą z harmonogramu tego miesiąca;
+- mediany kosztów stałych pomijają też transakcje serii zakończonych (do dnia zakończenia).
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, Decimal
 
-from budget import money
+from budget import loan, money
 from budget.categorize import taxonomy
 from budget.categorize.taxonomy import Category
 from budget.recurring import series as S
@@ -265,9 +268,16 @@ def first_month(conn: sqlite3.Connection) -> date | None:
     return month_start(day) if day else None
 
 
-def pool_series(snap: Snapshot) -> Pool:
-    """Aktywne serie wydatkowe liczone w puli (reguła: ostatnia transakcja nie z grup poza pulą)."""
+def pool_series(snap: Snapshot, month: date | None = None) -> Pool:
+    """Aktywne serie wydatkowe liczone w puli (reguła: ostatnia transakcja nie z grup poza pulą).
+    Z `month`: bez serii zaczynających się później, raty kredytu kwotą z harmonogramu miesiąca;
+    bez niego (potrzebne samo `skip`) wszystkie aktywne."""
     live = [s for s in S.all_series(snap.conn, ("active",)) if s.direction == "out"]
+    plans: loan.Plans = {}
+    if month is not None:
+        month = month_start(month)
+        live = [s for s in live if not s.start_month or s.start_month <= month]
+        plans = snap.series_plans()
     pool = Pool(piggy_ids=snap.piggy_ids())
     if not live:
         return pool
@@ -277,6 +287,8 @@ def pool_series(snap: Snapshot) -> Pool:
         txns = members.get(s.id, [])
         if txns and groups.get(txns[-1].category_id or 0) in OUTSIDE_POOL:
             continue
+        if month is not None:
+            s = loan.with_month_amount(s, plans, month)
         pool.lines.append(SeriesLine(s, s.monthly))
         pool.txns += txns
     pool.lines.sort(key=lambda line: (-line.monthly, line.series.name))
@@ -296,6 +308,18 @@ def _history(
         if m >= first:
             out.append((m, sums(conn, m, add_months(m, 1), skip or ())))
     return out
+
+
+def _ended_ids(snap: Snapshot) -> set[int]:
+    """Transakcje serii zakończonych, z datą do dnia zakończenia włącznie. Dopasowanie tylko na
+    tym, czego nie wzięły serie aktywne."""
+    ended = S.all_series(snap.conn, ("ended",))
+    if not ended:
+        return set()
+    taken = S.covered_ids(snap.members())
+    found = S.assign(ended, [t for t in snap.candidates() if t.id not in taken])
+    until = {s.id: date.fromisoformat((s.decided_at or s.created_at)[:10]) for s in ended}
+    return {t.id for sid, txns in found.items() for t in txns if t.day <= until[sid]}
 
 
 def flexible_leaves(conn: sqlite3.Connection) -> list[Category]:
@@ -394,10 +418,12 @@ def auto_budget(
     if not sources:
         return None
     if pool is None:
-        pool = pool_series(snap)
+        pool = pool_series(snap, start)
     if history is None:
         history = _history(conn, start, pool.skip)
-    fixed_lines = _medians(conn, history, {"fixed"}, include=True)
+    ended = _ended_ids(snap)
+    fixed_history = _history(conn, start, pool.skip | ended) if ended else history
+    fixed_lines = _medians(conn, fixed_history, {"fixed"}, include=True)
     out = AutoBudget(
         income_month=base,
         income=sum((s.amount for s in sources), ZERO),
@@ -467,7 +493,7 @@ def build(snap: Snapshot, month: date, today: date) -> FlexMonth:
     conn = snap.conn
     start = month_start(month)
     nxt = add_months(start, 1)
-    pool = pool_series(snap)
+    pool = pool_series(snap, start)
     skip = pool.skip
     cur = sums(conn, start, nxt, skip)
     history = _history(conn, start, skip)

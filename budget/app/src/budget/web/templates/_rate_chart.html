@@ -1,0 +1,29 @@
+{# Wykres stóp POLSTR 1M i WIBOR 3M (M41 E5); odczyt po najechaniu robi `static/rate-chart.js` #}
+<section class="card" id="loan-rates">
+  <h2>Stopy procentowe</h2>
+  <div class="rate-ranges" role="group" aria-label="Zakres wykresu">{% for key, (text, _) in rate_ranges.items() %}
+    <button type="button" class="chip{{ ' on' if key == rate_range }}" aria-pressed="{{ 'true' if key == rate_range else 'false' }}" hx-get="{{ base }}/loan/rates?range={{ key }}" hx-target="#loan-rates" hx-swap="outerHTML" hx-push-url="false">{{ text }}</button>{% endfor %}
+  </div>
+  {% if rate_chart %}
+  <p class="bars-legend small"><span class="rate-day">{{ rate_chart.end.strftime('%d.%m.%Y') }}</span>{% for l in rate_chart.lines %}
+    <span><i class="dot {{ l.color }}"></i>{{ l.label }} <strong class="rate-value">{{ l.last ~ "%" if l.last != "—" else l.last }}</strong></span>{% endfor %}
+  </p>
+  <svg class="bars rate-svg" viewBox="0 0 {{ rate_chart.width }} {{ rate_chart.height }}" role="img" aria-label="{{ rate_chart.lines | map(attribute='label') | join(' i ') }} od {{ rate_chart.start.strftime('%d.%m.%Y') }} do {{ rate_chart.end.strftime('%d.%m.%Y') }}" data-rates="{{ rate_chart.data }}">
+    {% for t in rate_chart.ticks %}
+    <line class="grid-line" x1="{{ rate_chart.plot_left }}" x2="{{ rate_chart.plot_right }}" y1="{{ '%.1f' | format(t.y) }}" y2="{{ '%.1f' | format(t.y) }}" />
+    <text class="axis tick" x="{{ rate_chart.plot_left - 4 }}" y="{{ '%.1f' | format(t.y + 4) }}" text-anchor="end">{{ t.label }}</text>
+    {% endfor %}
+    {% for l in rate_chart.lines if l.end %}
+    <g class="{{ l.color }}"><polyline class="rate-line" points="{{ l.points }}" /><circle cx="{{ '%.1f' | format(l.end[0]) }}" cy="{{ '%.1f' | format(l.end[1]) }}" r="2.5" /></g>
+    {% endfor %}
+    {% for x, text, anchor in rate_chart.x_labels %}
+    <text class="axis" x="{{ '%.1f' | format(x) }}" y="{{ rate_chart.baseline + 14 }}" text-anchor="{{ anchor }}">{{ text }}</text>
+    {% endfor %}
+    <line class="rate-cursor" x1="0" x2="0" y1="8" y2="{{ rate_chart.baseline }}" visibility="hidden" />
+  </svg>
+  {% else %}
+  <p class="muted">Nie ma jeszcze notowań do wykresu. Panel pobiera je raz na dobę, za pierwszym razem trwa to kilka minut.</p>
+  {% endif %}
+  {% if rate_failed %}<p class="small warn-text">Odczyt {{ rate_failed | join(" i ") }} się nie udał, wykres może być niepełny. Panel spróbuje ponownie.</p>{% endif %}
+  <p class="small muted">WIBOR 3M to stawka pożyczek między bankami na 3 miesiące. POLSTR 1M to nowsza stawka, liczona z jednodniowych transakcji z ostatniego miesiąca.{% for name, label in rate_loans %} Kredyt „{{ name }}” liczy się wg {{ label }}.{% endfor %} Oprocentowanie kredytu to wskaźnik + marża. Starsza historia WIBOR 3M to jedno notowanie na miesiąc, a POLSTR 1M jest od 2026 r.</p>
+</section>

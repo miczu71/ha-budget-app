@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from budget.recurring import series
@@ -26,6 +27,8 @@ class Snapshot:
         self._candidates: tuple[series.Candidate, ...] = ()
         self._members_key: tuple[int, int] | None = None
         self._members: dict[int, list[series.Candidate]] = {}
+        self._plans_key: tuple[int, int] | None = None
+        self._plans: dict[int, dict[date, Decimal]] = {}
         self._piggy_key: tuple[int, int] | None = None
         self._piggy_ids: set[int] = set()
         self._savings_key: tuple[int, int] | None = None
@@ -58,6 +61,18 @@ class Snapshot:
         found = series.assign(live, self.candidates()) if live else {}
         if not self.conn.in_transaction:
             self._members_key, self._members = key, found
+        return found
+
+    def series_plans(self) -> dict[int, dict[date, Decimal]]:
+        """Raty z harmonogramów kredytów (`loan.series_plans`), do pierwszego zapisu."""
+        from budget import loan  # import leniwy jak w piggy_ids (unika cyklu)
+
+        key = self.signature()
+        if key == self._plans_key:
+            return self._plans
+        found = loan.series_plans(self.conn)
+        if not self.conn.in_transaction:
+            self._plans_key, self._plans = key, found
         return found
 
     def piggy_ids(self) -> set[int]:
@@ -102,7 +117,8 @@ class Snapshot:
                 schedule.acks_from_db(self.conn),
                 schedule.overrides_from_db(self.conn),
             )
-            found = tuple(changes.detect(active, self.members(), acks, today, overrides))
+            plans = self.series_plans()
+            found = tuple(changes.detect(active, self.members(), acks, today, overrides, plans))
         if not self.conn.in_transaction:
             self._changes_key, self._changes = key, found
         return found

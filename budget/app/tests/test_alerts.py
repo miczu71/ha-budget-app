@@ -89,6 +89,18 @@ def test_window_is_fourteen_days(conn: sqlite3.Connection) -> None:
     assert [a.txn.amount for a in found] == [Decimal("-900.00")]
 
 
+def test_excluded_category_is_not_a_large_expense(conn: sqlite3.Connection) -> None:
+    """„Poza budżetem” (np. spłata kredytu) nie jest dużym wydatkiem."""
+    txn_id = _txn(conn, "-900000.00", "2026-10-19", "Całkowita spłata", kind="other")
+    assert [a.txn.id for a in _find(conn)] == [txn_id]
+
+    conn.execute(
+        "UPDATE txn SET category_id = 230, category_source = 'manual' WHERE id = ?", (txn_id,)
+    )
+
+    assert _find(conn) == []
+
+
 def test_minimum_amount(conn: sqlite3.Connection) -> None:
     _txn(conn, "-499.00", "2026-10-10")
     _txn(conn, "-500.00", "2026-10-11", "Sklep Drugi")

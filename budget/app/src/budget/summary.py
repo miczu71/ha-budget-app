@@ -52,6 +52,7 @@ PROMO = "savings_promo"
 PROMO_WINDOW, PROMO_CONFIRM = "promo_window", "promo_confirm"
 VELO_EDITION = "velo_edition"
 LOAN_RESET = "loan_reset"
+LOAN_DRIFT = "loan_drift"
 INVEST = "invest_monthly"
 LOAN_RESET_DAYS = (
     3  # powiadomienie o nowej stopie wychodzi najwcześniej dzień po zmianie, najdalej tyle dni
@@ -288,15 +289,57 @@ def due_reminder(cd: card.CardDue) -> Message:
     )
 
 
+def income_state(income: promo_track.Condition) -> str:
+    """Ile wpłynęło w tym miesiącu wobec progu (kwoty co do grosza)."""
+    target = money.pl(income.target or Decimal(0), "PLN")
+    if income.progress is None:
+        return f"potrzebny wpływ {target}; tego banku add-on nie liczy — sprawdź sam."
+    return f"wpłynęło {money.pl(income.progress, 'PLN')} z {target} wymaganych w tym miesiącu."
+
+
 def promo_track_messages(conn: sqlite3.Connection, today: date) -> list[Message]:
     """Push przed końcem promocji z niespełnionymi warunkami, w dni `card.REMIND_DAYS` (M22 E5)."""
     out = []
     for t in promo_track.tracks(conn, status="active", today=today):
         days = t.days_left(today)
+        if t.steps:
+            left = [c.label for c in t.conditions if not c.met]
+            if left and days in promo_track.STEPS_REMIND_DAYS:
+                out.append(
+                    Message(
+                        f"promo_track_{t.id}",
+                        f"{t.end:%Y-%m-%d}-{days}",
+                        f"{t.bank} — kroki do {_short(t.end)}",
+                        f"{t.title}: termin {when(days)}. Zostało: {'; '.join(left)}.",
+                    )
+                )
+            continue
+        income = t.monthly_income
+        if income and t.income_missing(today):
+            out.append(
+                Message(
+                    f"promo_income_{t.id}",
+                    f"{today:%Y-%m}",  # raz w miesiącu
+                    f"{t.bank} — brakuje wpływu za {MONTH_NAMES[today.month - 1]}",
+                    f"{t.title}: {income_state(income)}",
+                )
+            )
         counter = t.cashless
         if counter and days >= 0:
             if t.start <= today:  # przed startem edycji nic nie brakuje
                 out += cashless_messages(t, counter, today, days)
+            continue
+        if income:
+            continue
+        if days < 0 and t.reward_missing:
+            out.append(
+                Message(
+                    f"promo_reward_{t.id}",
+                    f"{t.end:%Y-%m-%d}",  # jeden push po terminie
+                    f"{t.bank} — nagroda nie przyszła",
+                    f"{t.title}: termin minął {_short(t.end)}, a wpływu nagrody nie ma.",
+                )
+            )
             continue
         if t.met or days not in card.REMIND_DAYS:
             continue
@@ -452,19 +495,42 @@ def promo_messages(
     return out
 
 
-def _pct(value: Decimal) -> str:
-    return f"{value:.2f}".replace(".", ",")
-
-
 def loan_reset_message(lo: loan.Loan, fc: loan_sim.Forecast) -> Message:
-    """Nowe oprocentowanie kredytu po zmianie WIBOR (M9 E4): stawka, rata, co zrobić."""
+    """Nowe oprocentowanie kredytu po zmianie wskaźnika (M9 E4): stawka, rata, co zrobić."""
+    quote, rate = loan.fmt_rate(fc.wibor), loan.fmt_rate(fc.rate)
     return Message(
         f"{LOAN_RESET}_{lo.id}",  # rodzaj per kredyt — `mark_sent` pamięta jeden okres na rodzaj
         fc.reset.isoformat(),
         f"Kredyt: nowe oprocentowanie od {_short(fc.reset)}",
-        f"WIBOR 3M {_pct(fc.wibor)}% (notowanie z {_short(fc.quote_day)}), oprocentowanie "
-        f"{_pct(fc.rate)}%. Rata ≈ {money.pl(fc.installment, 'PLN')} zamiast "
+        f"{loan.INDEXES[fc.index]} {quote}% (notowanie z {_short(fc.quote_day)}), "
+        f"oprocentowanie {rate}%. Rata ≈ {money.pl(fc.installment, 'PLN')} zamiast "
         f"{money.pl(fc.current, 'PLN')}. Sprawdź ratę w banku i zaktualizuj kredyt w panelu.",
+    )
+
+
+def _signed(value: Decimal, shown: str) -> str:
+    return ("+" if value > 0 else "−") + shown
+
+
+def _effect(value: Decimal) -> str:
+    return _signed(value, money.pl(abs(value), "PLN")) if value else "bez zmian"
+
+
+def loan_rate_day_message(lo: loan.Loan, day: loan_sim.RateDay) -> Message:
+    """Dzień raty kredytu POLSTR 1M (M41 E5b): stopa, jej zmiana i skutek dla następnej raty;
+    rodzaj i okres jak `loan_reset_message`, więc o jednej zmianie wychodzi jeden push."""
+    rate = loan.fmt_rate(day.quote + lo.margin)
+    diff = day.quote - day.previous
+    change = f"{_signed(diff, loan.fmt_rate(abs(diff)))} p.p." if diff else "bez zmian"
+    return Message(
+        f"{LOAN_RESET}_{lo.id}",
+        day.reset.isoformat(),
+        f"Kredyt: od {_short(day.reset)} oprocentowanie {rate}%",
+        f"{loan.INDEXES[lo.reference_index]} {loan.fmt_rate(day.quote)}% (notowanie z "
+        f"{_short(day.quote_day)}) + marża {loan.fmt_rate(lo.margin)}%, "
+        f"oprocentowanie {rate}% ({change}). "
+        f"Następna rata {_short(day.next.day)}: {money.pl(day.next.payment, 'PLN')} "
+        f"({_effect(day.effect)}).",
     )
 
 
@@ -472,9 +538,46 @@ def loan_reset_messages(conn: sqlite3.Connection, today: date) -> list[Message]:
     out = []
     for lo in loan.all_loans(conn):
         fc = loan_sim.pending(conn, lo, today)
-        if fc and timedelta(0) < today - fc.reset <= timedelta(LOAN_RESET_DAYS):
-            out.append(loan_reset_message(lo, fc))
+        if fc:
+            if timedelta(0) < today - fc.reset <= timedelta(LOAN_RESET_DAYS):
+                out.append(loan_reset_message(lo, fc))
+        elif day := loan_sim.rate_day(conn, lo, today, LOAN_RESET_DAYS):
+            out.append(loan_rate_day_message(lo, day))
     return out
+
+
+def loan_drift_messages(conn: sqlite3.Connection, today: date, threshold: Decimal) -> list[Message]:
+    """Duża zmiana wskaźnika w trakcie okresu (M41 E5b): rodzaj per kredyt i kierunek, okres =
+    `<następny dzień zmiany>:<krok progu>`."""
+    out = []
+    for lo in loan.all_loans(conn):
+        found = loan_sim.move(conn, lo, today, threshold, LOAN_RESET_DAYS)
+        if found is None:
+            continue
+        index = loan.INDEXES[lo.reference_index]
+        up = found.diff > 0
+        diff = _signed(found.diff, loan.fmt_rate(abs(found.diff)))
+        out.append(
+            Message(
+                f"{LOAN_DRIFT}_{lo.id}_{'up' if up else 'down'}",
+                f"{found.reset.isoformat()}:{found.step}",
+                f"Kredyt: {index} {'w górę' if up else 'w dół'} "
+                f"o {loan.fmt_rate(abs(found.diff))} p.p.",
+                f"{index} {loan.fmt_rate(found.quote)}% (notowanie z {_short(found.quote_day)}), "
+                f"{diff} p.p. wobec stawki kredytu {loan.fmt_rate(lo.reference_rate)}%. "
+                f"Gdyby tak zostało do {_short(found.reset)}, rata {_effect(found.effect)}.",
+            )
+        )
+    return out
+
+
+def _step_sent(last: str | None, period: str) -> bool:
+    """Czy w tym samym okresie wyszedł już krok progu równy lub wyższy."""
+    if not last:
+        return False
+    day, step = period.split(":")
+    sent_day, sent_step = last.split(":")
+    return sent_day == day and int(sent_step) >= int(step)
 
 
 def invest_message(adv: invest.Advice, why: str | None = None) -> Message | None:
@@ -526,9 +629,11 @@ def due(
     snap: Snapshot,
     now: datetime,
     invest_due: Callable[[], Message | None] | None = None,
+    loan_alert_pp: Decimal = Decimal(0),
 ) -> list[Message]:
     """Podsumowania do wysłania teraz: dziś termin, po `SEND_AT`, jeszcze nie wysłane.
-    `invest_due` zwraca wiadomość agenta inwestycyjnego, jeśli dziś jest dzień wypłaty (M22 E4)."""
+    `invest_due` zwraca wiadomość agenta inwestycyjnego, jeśli dziś jest dzień wypłaty (M22 E4).
+    `loan_alert_pp`: próg pusha o zmianie wskaźnika kredytu w p.p., 0 = wyłączony (M41 E5b)."""
     if now.time() < SEND_AT:
         return []
     today = now.date()
@@ -575,6 +680,9 @@ def due(
             out.append(msg)
     for msg in loan_reset_messages(snap.conn, today):
         if sent.get(msg.kind) != msg.period:
+            out.append(msg)
+    for msg in loan_drift_messages(snap.conn, today, loan_alert_pp):
+        if not _step_sent(sent.get(msg.kind), msg.period):
             out.append(msg)
     for acc in savings.all_accounts(snap.conn):
         days = acc.promo_days_left(today)

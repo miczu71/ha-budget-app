@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import httpx
 import pytest
 
-from budget import forecast, ha_publisher, inbox, sessions
+from budget import forecast, ha_publisher, inbox, loan, sessions
 from budget.categorize.rules import Conditions, TextCondition
 from budget.eb_models import SessionResponse
 from budget.recurring import series as S
@@ -347,6 +347,35 @@ async def test_series_changes_cards_and_decisions(
     assert "Zmiany (" not in (await client.get("/recurring")).text
 
 
+async def test_loan_series_amount_card_has_no_accept(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    conn = service.conn
+    _account(conn)
+    today = service.now().date()
+    prev = (today.replace(day=1) - timedelta(days=1)).replace(day=min(today.day, 28))
+    add(conn, "-80.00", "transfer_out", "Rata", "Bank X", day=prev.isoformat())
+    sid = S.insert(
+        conn, name="Rata", direction="out", cadence="M",
+        conditions=Conditions(
+            text=(TextCondition("merchant", "equals", "Bank X"),), direction="out"
+        ),
+        expected=Decimal("43"), tolerance=Decimal("5"), anchor_day=prev.day, status="active",
+        origin="manual", key=None,
+    )  # fmt: skip
+    assert "Przyjmij nową" in (await client.get("/recurring")).text
+    lid = loan.save(
+        conn, loan_id=None, name="Dom", principal="100000", principal_date="2099-01-21",
+        reference_rate="4", margin="2", installment_kind="equal",
+        last_payment_date="2100-01-20", payment_day="20",
+    )  # fmt: skip
+    loan.set_series(conn, lid, sid)
+    page = (await client.get("/recurring")).text
+    assert "inna kwota" in page and "Jednorazowo" in page and "Przyjmij nową" not in page
+    loan.archive(conn, lid)
+    assert "Przyjmij nową" in (await client.get("/recurring")).text
+
+
 async def test_mark_series_as_my_payday(client: httpx.AsyncClient, service: Service) -> None:
     conn = service.conn
     _account(conn)
@@ -385,3 +414,48 @@ async def test_mark_series_as_my_payday(client: httpx.AsyncClient, service: Serv
     assert forecast.payday_series_id(conn) == pay
     await client.post(f"/recurring/{pay}/payday", data={})
     assert forecast.payday_series_id(conn) is None
+
+
+async def test_due_day_and_start_month_in_series_forms(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    conn = service.conn
+    _account(conn)
+    tid = add(conn, "-43.00", "transfer_out", "Rata", "Bank Wymyslony", day="2026-09-10")
+    page = (await client.get(f"/recurring/new?txn={tid}")).text
+    assert "Dzień terminu" in page and "Terminy od miesiąca" in page
+    assert 'type="month" name="start_month" value=""' in page
+    form = {
+        "name": "Rata",
+        "cadence": "M",
+        "expected_amount": "43",
+        "tolerance": "5",
+        "field_0": "counterparty_name",
+        "op_0": "equals",
+        "value_0": "Bank Wymyslony",
+        "direction": "out",
+        "anchor_day": "5",
+        "start_month": "2027-01",
+    }
+    r = await client.post("/recurring/new", data=form)
+    assert r.status_code == 303
+    (s,) = S.all_series(conn)
+    assert (s.anchor_day, s.start_month) == (5, date(2027, 1, 1))
+    page = (await client.get(f"/recurring/{s.id}")).text
+    assert 'name="anchor_day" value="5"' in page and 'name="start_month" value="2027-01"' in page
+
+    await client.post(f"/recurring/{s.id}/save", data={**form, "anchor_day": "31"})
+    assert S.get(conn, s.id).anchor_day == 31
+    for bad in ({"anchor_day": "32"}, {"anchor_day": "x"}, {"start_month": "2027-13"}):
+        r = await client.post(f"/recurring/{s.id}/save", data={**form, **bad})
+        assert r.headers["location"] == f"{INGRESS}/recurring/{s.id}"
+        assert (S.get(conn, s.id).anchor_day, S.get(conn, s.id).start_month) == (
+            31,
+            date(2027, 1, 1),
+        )
+    # formularz bez tych pól (stara strona) niczego nie czyści
+    old = {k: v for k, v in form.items() if k not in ("anchor_day", "start_month")}
+    await client.post(f"/recurring/{s.id}/save", data=old)
+    assert (S.get(conn, s.id).anchor_day, S.get(conn, s.id).start_month) == (31, date(2027, 1, 1))
+    await client.post(f"/recurring/{s.id}/save", data={**form, "start_month": ""})
+    assert S.get(conn, s.id).start_month is None

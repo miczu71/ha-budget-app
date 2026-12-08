@@ -10,13 +10,11 @@
   <link rel="stylesheet" href="{{ base }}/static/app.css?v={{ version }}">
   <script src="{{ base }}/static/htmx.min.js?v={{ version }}" defer></script>
   <script>
-    // Telefon: pasek zakładek przewija się w poziomie — pokaż aktywną (po starcie i po hx-boost)
-    function showActiveTab() {
-      var nav = document.querySelector("header.top nav"), a = nav && nav.querySelector("a.on");
-      if (a) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
-    }
-    document.addEventListener("DOMContentLoaded", showActiveTab);
-    document.addEventListener("htmx:afterSettle", showActiveTab);
+    // Menu u góry (grupy i zębatka): dotknięcie poza otwartym menu je zamyka (także po hx-boost)
+    document.addEventListener("click", function (e) {
+      if (e.target.closest("header.top details")) return;
+      document.querySelectorAll("header.top details[open]").forEach(function (d) { d.open = false; });
+    });
 
     // Link „Prognoza dzień po dniu” z hero: prognoza startuje zwinięta, więc ją rozwiń
     document.addEventListener("click", function (e) {
@@ -120,11 +118,23 @@
   {% set more_pages = ('review', 'rules', 'rule_form', 'dictionary', 'categories', 'accounts', 'import', 'bank', 'status', 'tabs') %}
   <header class="top">
     <nav aria-label="Główna nawigacja">
-      {% for t in tabs %}{% set d = tab_defs[t.key] %}
-      <a href="{{ base }}{{ d.path }}" class="{{ 'on' if page in d.pages }}">{{ d.label }}</a>{% endfor %}
+      {% for t in nav_pinned %}{% set d = tab_defs[t.key] %}
+      {% if t.key == 'home' %}<a href="{{ base }}{{ d.path }}" class="home{{ ' on' if page in d.pages }}" aria-label="{{ d.label }}" title="{{ d.label }}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></g></svg></a>
+      {% else %}<a href="{{ base }}{{ d.path }}" class="{{ 'on' if page in d.pages }}">{{ d.label }}</a>{% endif %}{% endfor %}
+      {% for group, items in nav_groups.items() %}
+      {% set ns = namespace(on=false) %}
+      {% for t in items %}{% if page in tab_defs[t.key].pages %}{% set ns.on = true %}{% endif %}{% endfor %}
+      <details class="grp{{ ' on' if ns.on }}" name="top-menu">
+        <summary>{{ group }}</summary>
+        <div class="grp-panel">
+          {% for t in items %}{% set d = tab_defs[t.key] %}
+          <a href="{{ base }}{{ d.path }}" class="{{ 'on' if page in d.pages }}">{{ d.label }}</a>{% endfor %}
+        </div>
+      </details>
+      {% endfor %}
     </nav>
     {% include "_bell.html" %}
-    <details class="more{{ ' on' if page in more_pages }}">
+    <details class="more{{ ' on' if page in more_pages }}" name="top-menu">
       <summary aria-label="Więcej: reguły, konta, import, bank, zakładki, status">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg>
       </summary>

@@ -1,0 +1,27 @@
+# M41: kredyt na POLSTR 1M i grupowana nawigacja (0.85.0)
+
+## Zakres
+
+- Konwencja kredytu do wyboru: WIBOR 3M / POLSTR 1M, liczenie dni 30E/360 lub rzeczywiste/365, rata do grosza
+  lub w górę do złotówki (migracja 038).
+- Notowania POLSTR 1M z GPW Benchmark, prognoza i dzwonek per wskaźnik, wykres historii obu stóp.
+- Automatyczne przeliczenie kredytu POLSTR 1M w dniu zmiany stopy (migracja 040), push w dniu raty i przy dużej
+  zmianie wskaźnika (opcja `loan_rate_alert_pp`).
+- Serie cykliczne: miesiąc startu (migracja 039), kwota miesiąca z harmonogramu kredytu.
+- „Promocje w toku”: wpływ miesięczny, nagroda z terminem, kroki z terminem.
+- Nawigacja u góry w grupach.
+
+## Status
+
+Etapy, `simplify`, review i poprawki po review zrobione 2026-12-08. Dalej: wydanie i weryfikacja na żywo.
+
+## Znane ograniczenia
+
+- Po ręcznym przesunięciu daty kapitału o kilka rat te raty nie mają kwot z harmonogramu.
+- Ostatni miesiąc promocji kończący się przed 25. nie dostaje przypomnienia o wpływie.
+- Warunek „nagroda” dopasowuje samą kwotę wpływu.
+- Stawki prognozy i promocji pokazywane z kropką zamiast przecinka.
+
+## Rollback
+
+Poprzednia wersja add-onu; migracje addytywne.

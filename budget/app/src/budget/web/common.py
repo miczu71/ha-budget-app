@@ -137,6 +137,9 @@ class Panel:
         self.flash.clear()
         with timed("inbox"):
             inbox_items = self.service.inbox()
+        nav_pinned, nav_groups = nav_layout.groups(
+            [t for t in nav_layout.layout.load(self.conn) if not t.hidden]
+        )
         with timed("template"):
             return self.templates.TemplateResponse(
                 request,
@@ -147,7 +150,8 @@ class Panel:
                     "page": name.removesuffix(".html"),
                     "inbox_items": inbox_items,
                     "inbox_count": len(inbox_items),
-                    "tabs": [t for t in nav_layout.layout.load(self.conn) if not t.hidden],
+                    "nav_pinned": nav_pinned,
+                    "nav_groups": nav_groups,
                     "tab_defs": nav_layout.TABS,
                     **ctx,
                 },

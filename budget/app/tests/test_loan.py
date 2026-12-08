@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 
@@ -221,8 +221,8 @@ def test_resets_cycle_every_three_months_from_one_known_date() -> None:
     assert loan.resets(anchor, date(2026, 8, 1)) == (date(2026, 6, 9), date(2026, 9, 9))
 
 
-def quotes(conn: sqlite3.Connection, by_day: dict[str, str]) -> None:
-    db.kv_set(conn, "wibor", {"quotes": by_day})
+def quotes(conn: sqlite3.Connection, by_day: dict[str, str], key: str = "wibor") -> None:
+    db.kv_set(conn, key, {"quotes": by_day})
 
 
 def test_forecast_reprices_first_installment_after_reset(conn: sqlite3.Connection) -> None:
@@ -314,7 +314,7 @@ def test_reset_card_in_bell_until_loan_updated(conn: sqlite3.Connection) -> None
     ctx = inbox.Context(datetime(2026, 12, 12, 8), Snapshot(conn))
     (card,) = inbox.loan_reset(conn, ctx, inbox.BalanceMemo())
     assert card.kind == "loan_reset" and card.link == f"/loan?edit={lid}#edit-loan"
-    assert "nowe oprocentowanie 7.00%" in card.title
+    assert "nowe oprocentowanie 7,00%" in card.title
     make(
         conn,
         loan_id=lid,
@@ -324,3 +324,278 @@ def test_reset_card_in_bell_until_loan_updated(conn: sqlite3.Connection) -> None
         rate_reset_date="2026-09-09",
     )
     assert inbox.loan_reset(conn, ctx, inbox.BalanceMemo()) == []
+
+
+def bank(c: sqlite3.Connection, **kw: object) -> loan.Loan:
+    """Kredyt z konwencją POLSTR 1M (dni/365, rata w górę do złotówki), liczby zmyślone."""
+    args: dict[str, object] = {
+        "reference_index": "POLSTR1M",
+        "principal": "120000",
+        "principal_date": "2026-01-05",
+        "reference_rate": "4",
+        "margin": "2",
+        "last_payment_date": "2027-01-20",
+    }
+    args.update(kw)
+    return loan.get(c, make(c, **args))
+
+
+def cents(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
+def test_index_sets_convention_defaults_and_they_can_be_overridden(
+    conn: sqlite3.Connection,
+) -> None:
+    def convention(lo: loan.Loan) -> tuple[str, int, str, str]:
+        return lo.reference_index, lo.reset_months, lo.day_count, lo.round_installment
+
+    assert convention(loan.get(conn, make(conn))) == ("WIBOR3M", 3, "30E360", "0.01")
+    assert convention(bank(conn, name="B")) == ("POLSTR1M", 1, "ACT365", "1")
+    own = bank(conn, name="C", reset_months="3", day_count="30E360", round_installment="0.01")
+    assert convention(own) == ("POLSTR1M", 3, "30E360", "0.01")
+    empty = bank(conn, name="D", reset_months="", day_count="", round_installment="")
+    assert convention(empty) == ("POLSTR1M", 1, "ACT365", "1")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("reference_index", "LIBOR"),
+        ("reset_months", "6"),
+        ("day_count", "ACT360"),
+        ("round_installment", "10"),
+    ],
+)
+def test_save_rejects_unknown_convention(conn: sqlite3.Connection, field: str, value: str) -> None:
+    with pytest.raises(loan.LoanError, match="Wybierz"):
+        make(conn, **{field: value})
+    assert loan.all_loans(conn) == []
+
+
+def test_migration_keeps_old_behaviour_for_existing_loan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    every = db.migrations()
+    c = sqlite3.connect(":memory:", isolation_level=None)
+    c.row_factory = sqlite3.Row
+    monkeypatch.setattr(db, "migrations", lambda: every[:37])
+    db.migrate(c)
+    c.execute(
+        "INSERT INTO loan (name, principal, principal_date, reference_rate, margin,"
+        " installment_kind, last_payment_date, payment_day, created_at) VALUES"
+        " ('Dom', '1000.00', '2026-01-20', '4.00', '2.00', 'equal', '2027-01-20', 20, 'x')"
+    )
+    monkeypatch.setattr(db, "migrations", lambda: every)
+    db.migrate(c)
+    lo = loan.get(c, 1)
+    assert (lo.reference_index, lo.reset_months) == ("WIBOR3M", 3)
+    assert (lo.day_count, lo.round_installment) == ("30E360", "0.01")
+    assert lo.first_payment_date is None
+
+
+def test_installment_rounds_up_to_whole_zloty(conn: sqlite3.Connection) -> None:
+    # 120 000 zł, 6%, 12 rat: ze wzoru 10327,97 zł
+    assert loan._annuity(Decimal(120000), Decimal(6), 12) == Decimal("10327.97")
+    assert loan._annuity(Decimal(120000), Decimal(6), 12, "1") == Decimal("10328.00")
+    assert loan._annuity(Decimal(1201), Decimal(0), 12, "1") == Decimal("101.00")
+    assert loan._annuity(Decimal(1200), Decimal(0), 12, "1") == Decimal("100.00")
+    rows = loan.schedule(bank(conn, principal_date="2026-01-20"))
+    assert {r.payment for r in rows[:-1]} == {Decimal("10328.00")}
+
+
+def test_act365_counts_real_days_and_closes_balance(conn: sqlite3.Connection) -> None:
+    rows = loan.schedule(bank(conn, principal_date="2026-01-20"))
+    # 31 dni (20.01 → 20.02), potem 28 dni (20.02 → 20.03)
+    assert rows[0].interest == cents(Decimal(120000) * 6 * 31 / 36500)
+    assert rows[0].principal == Decimal("10328.00") - rows[0].interest
+    assert rows[1].interest == cents(rows[0].balance * 6 * 28 / 36500)
+    assert rows[-1].balance == 0 and rows[-1].principal == rows[-2].balance
+    assert sum(r.principal for r in rows) == Decimal("120000.00")
+
+
+def test_act365_broken_first_period_repays_capital_of_a_full_month(
+    conn: sqlite3.Connection,
+) -> None:
+    lo = bank(conn)  # kapitał na 5.01, pierwsza rata 20.01: 15 dni, 13 rat
+    rows = loan.schedule(lo)
+    level = loan._annuity(lo.principal, lo.rate, 13, "1")
+    assert rows[0].day == date(2026, 1, 20)
+    assert rows[0].interest == cents(Decimal(120000) * 6 * 15 / 36500)
+    assert rows[0].principal == level - Decimal("600.00")  # 120 000 × 6% / 12
+    assert rows[0].payment == rows[0].interest + level - Decimal("600.00") != level
+    assert {r.payment for r in rows[1:-1]} == {level}
+    assert rows[-1].balance == 0
+    assert loan.summary(lo, rows, date(2026, 1, 10)).installment == rows[0].payment
+
+
+def test_30e360_broken_first_period_still_pays_the_level(conn: sqlite3.Connection) -> None:
+    lo = loan.get(conn, make(conn, principal_date="2026-01-05"))
+    rows = loan.schedule(lo)
+    assert rows[0].payment == rows[1].payment
+
+
+@pytest.mark.parametrize("today", [date(2026, 1, 10), date(2026, 6, 25), date(2026, 12, 28)])
+@pytest.mark.parametrize("kind", ["equal", "decreasing"])
+def test_seeded_run_without_scenario_repeats_the_schedule(
+    conn: sqlite3.Connection, today: date, kind: str
+) -> None:
+    lo = bank(conn, installment_kind=kind)
+    rows = loan.schedule(lo)
+    balance, prev, seed = loan_sim._start(lo, today)
+    left = [r for r in rows if r.day > today]
+    assert loan.run(lo, balance, prev, max(today, prev), None, seed) == left
+    assert loan.run(lo, balance, prev, today, None, seed) == left
+
+
+def test_forecast_current_is_the_broken_first_payment(conn: sqlite3.Connection) -> None:
+    lo = bank(conn, rate_reset_date="2025-12-20")
+    quotes(conn, {"2026-01-09": "5.00"}, "polstr1m")
+    fc = loan_sim.forecast(conn, lo, date(2026, 1, 10))
+    assert fc is not None and fc.reset == date(2026, 1, 20)  # cykl co miesiąc
+    assert fc.current == loan.schedule(lo)[0].payment
+
+
+@pytest.mark.parametrize(
+    ("index", "first_new"),
+    [("WIBOR3M", date(2026, 3, 20)), ("POLSTR1M", date(2026, 4, 20))],
+)
+def test_new_rate_applies_by_index(conn: sqlite3.Connection, index: str, first_new: date) -> None:
+    """WIBOR 3M: stopa z dnia raty za cały okres; POLSTR 1M: od okresu zaczętego w dniu zmiany."""
+    lo = loan.get(conn, make(conn, reference_index=index, principal_date="2026-01-20"))
+    base = loan.schedule(lo)
+    scen = loan.Scenario(wibor_delta=Decimal(1), wibor_from=date(2026, 3, 20))
+    new = loan.run(lo, lo.principal, lo.principal_date, lo.principal_date, scen)
+    changed = [r.day for r, b in zip(new, base, strict=True) if r.interest != b.interest]
+    assert changed[0] == first_new
+
+
+def test_margin_change_in_polstr_also_waits_for_next_period(conn: sqlite3.Connection) -> None:
+    lo = bank(conn, principal_date="2026-01-20")
+    base = loan.schedule(lo)
+    scen = loan.Scenario(margin=Decimal(3), margin_from=date(2026, 3, 20))
+    new = loan.run(lo, lo.principal, lo.principal_date, lo.principal_date, scen)
+    assert new[:2] == base[:2] and new[2].interest > base[2].interest
+
+
+def test_resets_follow_the_cycle_length() -> None:
+    anchor = date(2026, 9, 9)
+    assert loan.resets(anchor, date(2026, 10, 12), 1) == (date(2026, 10, 9), date(2026, 11, 9))
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("3,12345", "3.12345"),
+        ("3.123456", "3.12346"),
+        ("4,2", "4.20"),
+        ("4", "4.00"),
+        ("3,12300", "3.123"),
+        ("0", "0.00"),
+        ("-0,000001", "0.00"),
+    ],
+)
+def test_rates_keep_up_to_five_decimals(conn: sqlite3.Connection, typed: str, stored: str) -> None:
+    lid = make(conn, reference_rate=typed, margin="1,5")
+    row = conn.execute("SELECT reference_rate, margin FROM loan WHERE id = ?", (lid,)).fetchone()
+    assert (row["reference_rate"], row["margin"]) == (stored, "1.50")
+
+
+def test_rate_sum_has_no_surplus_zeros(conn: sqlite3.Connection) -> None:
+    lo = loan.get(conn, make(conn, reference_rate="3,12345", margin="1,87655"))
+    assert str(lo.rate) == "5.00"
+    with pytest.raises(loan.LoanError, match="WIBOR"):
+        make(conn, name="B", reference_rate="1e50")
+    with pytest.raises(loan.LoanError, match="marżę"):
+        make(conn, name="B", margin="NaN")
+
+
+def test_late_first_installment_skips_earlier_payment_days(conn: sqlite3.Connection) -> None:
+    lo = bank(conn, first_payment_date="2026-02-20")  # kapitał na 5.01: 46 dni, 12 rat zamiast 13
+    assert lo.first_payment_date == date(2026, 2, 20)
+    rows = loan.schedule(lo)
+    level = loan._annuity(lo.principal, lo.rate, 12, "1")
+    assert len(rows) == 12 and rows[0].day == date(2026, 2, 20)
+    assert rows[0].interest == cents(Decimal(120000) * 6 * 46 / 36500)
+    assert rows[0].principal == level - Decimal("600.00")
+    assert rows[0].payment == rows[0].interest + level - Decimal("600.00")
+    assert {r.payment for r in rows[1:-1]} == {level}
+    assert rows[-1].day == date(2027, 1, 20) and rows[-1].balance == 0
+
+
+@pytest.mark.parametrize("today", [date(2026, 1, 10), date(2026, 1, 25), date(2026, 6, 25)])
+def test_seeded_run_with_late_first_installment_repeats_the_schedule(
+    conn: sqlite3.Connection, today: date
+) -> None:
+    lo = bank(conn, first_payment_date="2026-02-20")
+    balance, prev, seed = loan_sim._start(lo, today)
+    left = [r for r in loan.schedule(lo) if r.day > today]
+    assert loan.run(lo, balance, prev, max(today, prev), None, seed) == left
+
+
+@pytest.mark.parametrize(
+    ("first", "message"),
+    [
+        ("2026-01-21", "po dacie kapitału"),
+        ("2027-02-20", "po ostatniej racie"),
+        ("2026-02-19", "w dniu raty"),
+        ("20.02", "datę pierwszej raty"),
+    ],
+)
+def test_save_validates_first_installment(
+    conn: sqlite3.Connection, first: str, message: str
+) -> None:
+    with pytest.raises(loan.LoanError, match=message):
+        make(conn, first_payment_date=first)
+
+
+def test_first_installment_day_is_clamped_or_the_last_one(conn: sqlite3.Connection) -> None:
+    def first(**kw: object) -> date | None:
+        return loan.get(conn, make(conn, **kw)).first_payment_date
+
+    assert first(payment_day="31", first_payment_date="2026-02-28") == date(2026, 2, 28)
+    assert first(name="B", last_payment_date="2026-03-04", first_payment_date="2026-03-04") == date(
+        2026, 3, 4
+    )
+    assert first(name="C", first_payment_date="") is None
+
+
+def test_stale_first_installment_is_dropped_on_capital_correction(
+    conn: sqlite3.Connection,
+) -> None:
+    lid = make(conn, first_payment_date="2026-03-20")
+    make(conn, loan_id=lid, principal_date="2026-03-20", first_payment_date="2026-03-20")
+    assert loan.get(conn, lid).first_payment_date is None
+
+
+def test_new_or_changed_bad_first_installment_is_still_an_error(
+    conn: sqlite3.Connection,
+) -> None:
+    lid = make(conn, first_payment_date="2026-03-20")
+    with pytest.raises(loan.LoanError, match=r"po dacie kapitału\.$"):
+        make(conn, loan_id=lid, principal_date="2026-04-20", first_payment_date="2026-04-20")
+    assert loan.get(conn, lid).first_payment_date == date(2026, 3, 20)
+    with pytest.raises(loan.LoanError, match="po dacie kapitału"):
+        make(conn, name="B", first_payment_date="2026-01-20")
+
+
+@pytest.mark.parametrize("day", ["2026-02-18", "2026-02-21"])
+def test_polstr_change_date_must_be_on_the_payment_day(conn: sqlite3.Connection, day: str) -> None:
+    with pytest.raises(loan.LoanError, match="w dniu raty"):
+        bank(conn, rate_reset_date=day)
+    assert loan.all_loans(conn) == []
+    assert bank(conn, rate_reset_date="2026-02-20").rate_reset_date == date(2026, 2, 20)
+    make(conn, name="W", rate_reset_date=day)  # WIBOR 3M bez tego wymogu
+
+
+def test_set_series_rejects_series_of_another_active_loan(conn: sqlite3.Connection) -> None:
+    first, second = make(conn), make(conn, name="Drugi")
+    sid = _series(conn)
+    loan.set_series(conn, first, sid)
+    loan.set_series(conn, first, sid)  # ponowny zapis tego samego kredytu
+    with pytest.raises(loan.LoanError, match="„Dom”"):
+        loan.set_series(conn, second, sid)
+    assert loan.get(conn, second).series_id is None
+    loan.archive(conn, first)
+    loan.set_series(conn, second, sid)
+    assert loan.get(conn, second).series_id == sid

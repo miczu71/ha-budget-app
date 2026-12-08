@@ -15,6 +15,9 @@ Spóźnione nadal liczą się do „jeszcze zejdzie / wpłynie”; brak płatno�
 miesiącu — nie. Termin, który użytkownik pominął („pomiń ten okres”, E3), ma status
 „pominięte” i nie liczy się do „jeszcze zejdzie / wpłynie”. Termin serii w danym miesiącu
 można przestawić ręcznie (M21 E1, np. faktyczna data wypłaty).
+
+Przed `start_month` seria nie ma terminu; seria rat aktywnego kredytu ma w każdym miesiącu kwotę
+z harmonogramu (M41 E3).
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from budget import money
+from budget import loan, money
 from budget.recurring import series as S
 from budget.recurring.series import Candidate, Series
 from budget.snapshot import Snapshot
@@ -117,6 +120,8 @@ def _clamped(year: int, month: int, day: int) -> date:
 
 def due_date(s: Series, members: Sequence[Candidate], month: date) -> date | None:
     """Termin serii w miesiącu `month` (pierwszy dzień) albo None, gdy w tym miesiącu go nie ma."""
+    if s.start_month and month < s.start_month:
+        return None
     if s.cadence == "M":
         return _clamped(month.year, month.month, s.anchor_day or 1)
     end = add_months(month, 1)
@@ -163,8 +168,10 @@ def month_view(
     today: date,
     acks: Acks | None = None,
     overrides: Overrides | None = None,
+    plans: loan.Plans | None = None,
 ) -> MonthView:
-    """Terminy aktywnych serii w miesiącu `month` ze statusami, po dacie terminu."""
+    """Terminy aktywnych serii w miesiącu `month` ze statusami, po dacie terminu. `plans` —
+    kwoty miesięczne serii rat z harmonogramów kredytów (`loan.series_plans`)."""
     acks, overrides = acks or {}, overrides or {}
     month = month_start(month)
     nxt = add_months(month, 1)
@@ -173,6 +180,7 @@ def month_view(
         if s.status != "active":
             continue
         txns = members.get(s.id, [])
+        s = loan.with_month_amount(s, plans or {}, month)
         dues = {m: due_date(s, txns, m) for m in (add_months(month, -1), month, nxt)}
         dues = {m: d and overrides.get((s.id, f"{m:%Y-%m}"), d) for m, d in dues.items()}
         taken: dict[date, list[Candidate]] = {d: [] for d in dues.values() if d is not None}
@@ -203,6 +211,7 @@ def history(
     today: date,
     acks: Acks | None = None,
     overrides: Overrides | None = None,
+    plans: loan.Plans | None = None,
 ) -> list[Due]:
     """Terminy serii od najstarszego do bieżącego miesiąca (ok. trzech kadencji wstecz).
 
@@ -215,7 +224,7 @@ def history(
     rows: list[Due] = []
     for back in range(STEP[s.cadence] * 3, -1, -1):
         month = add_months(current, -back)
-        view = month_view([s], {s.id: members}, month, today, acks, overrides)
+        view = month_view([s], {s.id: members}, month, today, acks, overrides, plans)
         rows += [d for d in view.rows if d.due is not None and d.due >= first]
     return rows
 
@@ -260,4 +269,5 @@ def for_month(snap: Snapshot, month: date, today: date) -> MonthView:
         today,
         acks_from_db(snap.conn),
         overrides_from_db(snap.conn),
+        snap.series_plans(),
     )

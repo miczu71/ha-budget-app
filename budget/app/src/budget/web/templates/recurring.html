@@ -18,7 +18,7 @@
       <div class="small muted">{{ c.detail }}</div>
       <div class="series-actions">
         {% macro act(action, label, secondary=false) %}<form method="post" action="{{ base }}/recurring/{{ c.series.id }}/change"><input type="hidden" name="kind" value="{{ c.kind }}"><input type="hidden" name="period" value="{{ c.period }}"><input type="hidden" name="action" value="{{ action }}"><button{% if secondary %} class="secondary"{% endif %}>{{ label }}</button></form>{% endmacro %}
-        {% if c.kind == "amount" %}{{ act("accept", "Przyjmij nową") }}{{ act("once", "Jednorazowo", true) }}
+        {% if c.kind == "amount" %}{% if c.series.id not in loan_series %}{{ act("accept", "Przyjmij nową") }}{% endif %}{{ act("once", "Jednorazowo", true) }}
         {% elif c.kind == "late" %}{{ act("skip", "Pomiń ten okres", true) }}
         {% else %}{{ act("end", "Zakończ") }}{{ act("keep", "Zostaw", true) }}{% endif %}
       </div>

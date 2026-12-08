@@ -77,6 +77,7 @@ def router(panel: Panel) -> APIRouter:
             rotation=rotation.recommend(conn, today),
             tracked={t.offer_id for t in promos if t.status == "active"},
             condition_kinds=promo_track.KIND_LABELS,
+            edition_kinds=promo_track.EDITION_LABELS,
             edition_banks=promo_track.known_banks(conn),
             banks=banks,
             hidden={o.id for o in offers if invest.is_hidden(o, clients)},
@@ -216,11 +217,17 @@ def router(panel: Panel) -> APIRouter:
         try:
             try:
                 start, end = (date.fromisoformat(str(f.get(k, ""))) for k in ("start", "end"))
-                threshold = int(str(f.get("threshold", "")))
             except ValueError as exc:
-                raise piggy.PiggyError("Podaj daty (RRRR-MM-DD) i próg transakcji.") from exc
+                raise piggy.PiggyError("Podaj daty (RRRR-MM-DD).") from exc
             promo_track.start_edition(
-                conn, str(f.get("bank", "")), str(f.get("title", "")), start, end, threshold
+                conn,
+                str(f.get("bank", "")),
+                str(f.get("title", "")),
+                start,
+                end,
+                str(f.get("threshold", "")),
+                str(f.get("kind", "cashless")),
+                str(f.get("steps", "")),
             )
         except piggy.PiggyError as exc:
             return panel.redirect(request, "/invest#promos", str(exc), "error")

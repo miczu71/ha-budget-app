@@ -12,6 +12,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -43,6 +44,8 @@ class Settings(BaseModel):
     month_start_day: int = Field(default=1, ge=1, le=28)
     consent_warning_days: int = Field(default=14, ge=1, le=60)
     forecast_buffer: int = Field(default=0, ge=0, le=1_000_000)  # zł; poniżej = ostrzeżenie M8
+    # p.p.; push o zmianie wskaźnika kredytu w trakcie okresu (M41 E5b), 0 = wyłączony
+    loan_rate_alert_pp: Decimal = Field(default=Decimal("0.1"), ge=0, le=5)
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     notify_service: str | None = None  # alias osoby, np. notify.<osoba>
     summary_notify_service: str | None = None  # podsumowania M6; None = wyłączone

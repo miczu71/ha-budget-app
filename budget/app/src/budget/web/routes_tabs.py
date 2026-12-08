@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
@@ -11,29 +13,31 @@ from budget.web.common import Panel
 LAY = {
     "url": "/tabs",
     "title": "Zakładki",
-    "intro": "Przestaw zakładki strzałkami albo ukryj te, których nie potrzebujesz.",
+    "intro": (
+        "Domek i Transakcje są stałe. Resztę przestawiaj i ukrywaj w swojej grupie; "
+        "grupa bez widocznych stron znika z paska."
+    ),
     "done": "/",
+    "grouped": True,
 }
 
 
 def router(panel: Panel) -> APIRouter:
     r = APIRouter()
 
+    def editor(request: Request) -> dict[str, Any]:
+        items = nav_layout.layout.load(panel.conn)
+        plain, grouped = nav_layout.groups(items)
+        return {"layout": items, "nav_pinned": plain, "nav_groups": grouped, "lay": LAY}
+
     def edited(request: Request) -> Response:
         if request.headers.get("hx-request"):
-            return panel.partial(
-                request,
-                "_home_layout.html",
-                layout=nav_layout.layout.load(panel.conn),
-                lay=LAY,
-            )
+            return panel.partial(request, "_home_layout.html", **editor(request))
         return panel.redirect(request, "/tabs")
 
     @r.get("/tabs", response_class=HTMLResponse)
     async def tabs_page(request: Request) -> HTMLResponse:
-        return panel.render(
-            request, "tabs.html", layout=nav_layout.layout.load(panel.conn), lay=LAY
-        )
+        return panel.render(request, "tabs.html", **editor(request))
 
     @r.post("/tabs/move")
     async def tabs_move(request: Request, key: str = Form(...), delta: int = Form(...)) -> Response:

@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
+from budget.categorize import taxonomy
 from budget.kinds import Kind
 from budget.normalize import fold
 from budget.recurring import series
@@ -70,9 +71,15 @@ def find(snap: Snapshot, today: date) -> list[Alert]:
         return []
     out = [Alert("fee", t) for t in fresh if t.facts.kind == Kind.FEE]
     skip = series.covered_ids(snap.members()) | snap.piggy_ids() | snap.savings_ids()
+    outside = {c.id for c in taxonomy.all_categories(conn).values() if c.flex_group == "excluded"}
     low = start - timedelta(days=BASE_DAYS)  # starsze nie wejdą do żadnej bazy
     pop = [
-        t for t in cands if t.day >= low and t.id not in skip and t.facts.kind not in EXCLUDED_KINDS
+        t
+        for t in cands
+        if t.day >= low
+        and t.id not in skip
+        and t.facts.kind not in EXCLUDED_KINDS
+        and t.category_id not in outside
     ]
     keys = {t.id: fold(t.merchant or t.description) for t in pop}
     fresh_pop = [t for t in pop if start <= t.day <= today]

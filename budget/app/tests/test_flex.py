@@ -8,10 +8,11 @@ from decimal import Decimal
 
 import pytest
 
-from budget import flex
+from budget import flex, loan
 from budget.categorize import engine, taxonomy
 from budget.categorize.rules import Conditions, TextCondition
 from budget.categorize.taxonomy import TaxonomyError
+from budget.recurring import schedule
 from budget.recurring import series as S
 from budget.snapshot import Snapshot
 
@@ -462,3 +463,121 @@ def test_manual_budget_unchanged_but_spent_excludes_series(conn: sqlite3.Connect
     serie(conn, "spozywcze", "50.00")
     f = build(conn)
     assert f.budget == Decimal("1000.00") and f.spent == 0 and f.remaining == Decimal("1000.00")
+
+
+# --- serie zakończone i start serii (M41 E3) ----------------------------------------------------
+
+
+def end(c: sqlite3.Connection, series_id: int, day: str) -> None:
+    c.execute(
+        "UPDATE series SET status = 'ended', decided_at = ? WHERE id = ?",
+        (f"{day}T12:00:00+00:00", series_id),
+    )
+
+
+def test_ended_series_does_not_return_to_fixed_medians(conn: sqlite3.Connection) -> None:
+    pay(conn, "9000.00", "2026-08")
+    seed_year(conn, "kredyt", "2300.00")
+    end(conn, serie(conn, "kredyt", "2300.00"), "2026-09-07")  # dzień zakończenia włącznie
+    f = build(conn)
+    a = f.auto
+    assert a is not None and a.fixed == 0 and a.fixed_lines == [] and a.series_lines == []
+    assert a.amount == Decimal("9000.00")
+
+
+def test_ended_series_later_transactions_count_again(conn: sqlite3.Connection) -> None:
+    pay(conn, "9000.00", "2026-08")
+    seed_year(conn, "kredyt", "2300.00")  # marzec–wrzesień
+    end(conn, serie(conn, "kredyt", "2300.00"), "2026-05-20")
+    a = build(conn).auto
+    assert a is not None
+    # okno marzec–sierpień: marzec–maj należą do zakończonej, czerwiec–sierpień liczą się
+    assert a.fixed == Decimal("1150.00")
+
+
+def test_active_series_keeps_its_transactions_next_to_ended_twin(
+    conn: sqlite3.Connection,
+) -> None:
+    pay(conn, "9000.00", "2026-08")
+    seed_year(conn, "kredyt", "2300.00")
+    end(conn, serie(conn, "kredyt", "2300.00"), "2026-09-07")
+    serie(conn, "kredyt", "2300.00")
+    f = build(conn)
+    assert f.auto is not None and f.auto.fixed == f.auto.fixed_series == Decimal("2300.00")
+    assert f.recurring == Decimal("2300.00")
+
+
+def test_ended_series_leaves_flexible_spent_and_history_alone(conn: sqlite3.Connection) -> None:
+    pay(conn, "9000.00", "2026-08")
+    seed_year(conn, "spozywcze", "50.00")
+    before = build(conn)
+    end(conn, serie(conn, "spozywcze", "50.00"), "2026-09-07")
+    f = build(conn)
+    assert f.spent == before.spent == Decimal("50.00")
+    assert f.history == before.history
+
+
+def test_series_before_start_month_is_not_in_pool(conn: sqlite3.Connection) -> None:
+    pay(conn, "9000.00", "2026-08")
+    seed_year(conn, "spozywcze", "50.00")
+    series_id = serie(conn, "spozywcze", "50.00")
+    conn.execute("UPDATE series SET start_month = '2026-10-01' WHERE id = ?", (series_id,))
+    f = build(conn)
+    assert f.auto is not None and f.auto.series_lines == []
+    assert f.spent == Decimal("50.00") and f.recurring == 0
+    snap = Snapshot(conn)
+    assert flex.pool_series(snap, date(2026, 10, 1)).lines
+    assert flex.pool_series(snap).skip  # bez miesiąca: jak dotąd
+
+
+def test_old_installment_ends_in_december_new_one_starts_in_january(
+    conn: sqlite3.Connection,
+) -> None:
+    for m in months("2026-11", 3):
+        pay(conn, "9000.00", m)
+    for m in months("2026-06", 7):  # czerwiec–grudzień
+        spend(conn, "2300.00", m, "kredyt")
+    end(conn, serie(conn, "kredyt", "2300.00"), "2026-12-08")
+    new = serie(conn, "ubezpieczenia", "1.00")  # inny odbiorca: nowy bank
+    conn.execute("UPDATE series SET start_month = '2027-01-01' WHERE id = ?", (new,))
+    loan_id = loan.save(
+        conn,
+        loan_id=None,
+        name="Kredyt testowy",
+        principal="100000",
+        principal_date="2026-12-20",
+        reference_rate="4",
+        margin="2",
+        installment_kind="equal",
+        last_payment_date="2036-12-05",
+        payment_day="5",
+        reference_index="POLSTR1M",
+    )
+    loan.set_series(conn, loan_id, new)
+    rows = loan.schedule(loan.get(conn, loan_id))
+    first, second = rows[0].payment, rows[1].payment
+    assert first < second  # pierwsza rata łamana
+
+    def auto(month: str) -> flex.AutoBudget:
+        a = build(conn, month, month).auto
+        assert a is not None
+        return a
+
+    december = auto("2026-12-01")
+    assert december.fixed == 0 and december.series_lines == [] and december.fixed_lines == []
+    for month, payment in (("2027-01-01", first), ("2027-02-01", second)):
+        a = auto(month)
+        assert [line.monthly for line in a.series_lines] == [payment]
+        assert a.fixed == payment and a.fixed_lines == []
+
+    snap = Snapshot(conn)
+    views = {
+        m: schedule.for_month(snap, date.fromisoformat(m), date(2026, 12, 21)).rows
+        for m in ("2026-12-01", "2027-01-01", "2027-02-01")
+    }
+    assert [d for d in views["2026-12-01"] if d.due] == []
+    assert [d.series.expected_amount for d in views["2027-01-01"]] == [first]
+    assert [d.series.expected_amount for d in views["2027-02-01"]] == [second]
+
+    loan.archive(conn, loan_id)  # zarchiwizowany kredyt nie nadpisuje kwoty serii
+    assert auto("2027-02-01").fixed == Decimal("1.00")

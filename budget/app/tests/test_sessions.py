@@ -216,6 +216,16 @@ def test_legacy_database_is_migrated_without_loss(monkeypatch: pytest.MonkeyPatc
     # i sprzed 035 oraz 037
     for column in ("seller", "seller_nip", "currency", "needs_review", "kind", "corrects"):
         conn.execute(f"ALTER TABLE invoice DROP COLUMN {column}")
+    for column in (
+        "reference_index",
+        "reset_months",
+        "day_count",
+        "round_installment",
+        "first_payment_date",
+    ):  # i sprzed 038
+        conn.execute(f"ALTER TABLE loan DROP COLUMN {column}")
+    conn.execute("ALTER TABLE series DROP COLUMN start_month")  # i sprzed 039
+    conn.execute("DROP TABLE loan_reprice")  # i sprzed 040
     conn.execute("PRAGMA user_version = 28")
     assert db.migrate(conn) == db.schema_version(conn) >= 29
     banks = {r[0] for r in conn.execute("SELECT bank FROM account")}

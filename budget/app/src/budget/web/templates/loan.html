@@ -2,6 +2,14 @@
 {% macro inst_row(i) %}
 <li><div class="row"><span class="row-date">{{ i.day.strftime('%d.%m.%y') }}</span><span class="row-title">odsetki {{ i.interest | money("PLN") }}, kapitał {{ i.principal | money("PLN") }}</span><span class="row-amount">{{ i.payment | money("PLN") }}</span></div></li>
 {% endmacro %}
+{% macro convention(label, name, choices, current) %}
+<label>{{ label }}
+  <select name="{{ name }}" data-by-index>
+    <option value="">wg wskaźnika</option>{% for key, text in choices.items() %}
+    <option value="{{ key }}"{{ " selected" if current is not none and current|string == key }}>{{ text }}</option>{% endfor %}
+  </select>
+</label>
+{% endmacro %}
 {% macro loan_form(lo=None) %}
 <form class="rule-form piggy-form" method="post" action="{{ base }}/loan{{ '/' ~ lo.id if lo }}" hx-boost="false">
   <div class="inline">
@@ -17,7 +25,19 @@
     <label>Na dzień<input type="date" name="principal_date" value="{{ (lo.principal_date if lo else today).isoformat() }}" required></label>
   </div>
   <div class="inline">
-    <label>WIBOR/WIRON (% rocznie)<input name="reference_rate" inputmode="decimal" size="6" value="{{ lo.reference_rate if lo }}" required placeholder="np. 4,2"></label>
+    <label>Wskaźnik
+      <select name="reference_index" onchange="for (const s of this.form.querySelectorAll('[data-by-index]')) s.value=''">{% for key, label in indexes.items() %}
+        <option value="{{ key }}"{{ " selected" if lo and lo.reference_index == key }}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    {{ convention("Zmiana stopy", "reset_months", reset_choices, lo.reset_months if lo else none) }}
+  </div>
+  <div class="inline">
+    {{ convention("Liczenie dni", "day_count", day_counts, lo.day_count if lo else none) }}
+    {{ convention("Zaokrąglenie raty", "round_installment", roundings, lo.round_installment if lo else none) }}
+  </div>
+  <div class="inline">
+    <label>Stawka referencyjna (% rocznie)<input name="reference_rate" inputmode="decimal" size="6" value="{{ lo.reference_rate if lo }}" required placeholder="np. 4,2"></label>
     <label>Marża (%)<input name="margin" inputmode="decimal" size="6" value="{{ lo.margin if lo }}" required placeholder="np. 1,7"></label>
   </div>
   <div class="inline">
@@ -25,8 +45,11 @@
     <label>Ostatnia rata<input type="date" name="last_payment_date" value="{{ lo.last_payment_date.isoformat() if lo }}" required></label>
   </div>
   <div class="inline">
+    <label>Pierwsza rata (tylko gdy później niż najbliższy dzień raty)<input type="date" name="first_payment_date" value="{{ lo.first_payment_date.isoformat() if lo and lo.first_payment_date }}"></label>
+  </div>
+  <div class="inline">
     <label>Rata wg banku (opcjonalnie, raty równe)<input name="installment" inputmode="decimal" size="10" value="{{ lo.installment if lo and lo.installment }}" placeholder="z harmonogramu banku"></label>
-    <label>Ostatnia zmiana oprocentowania (opcjonalnie)<input type="date" name="rate_reset_date" value="{{ lo.rate_reset_date.isoformat() if lo and lo.rate_reset_date }}"></label>
+    <label>Ostatnia albo pierwsza przyszła zmiana oprocentowania (opcjonalnie)<input type="date" name="rate_reset_date" value="{{ lo.rate_reset_date.isoformat() if lo and lo.rate_reset_date }}"></label>
   </div>
   <div class="inline">
     <label>Seria rat w księdze (opcjonalnie)
@@ -36,7 +59,7 @@
       </select>
     </label>
   </div>
-  <p class="small muted">Powiązana seria pozwala wykryć zmianę raty (stopy) w księdze. Harmonogram liczy panel przy stałej bieżącej stopie, odsetki jak bank (30/360). Podaj kapitał na dzień ostatniej zapłaconej raty — wtedy pierwszy okres jest pełny. Gdy rata w banku się zmieni (nowy WIBOR, nadpłata), wpisz nowy kapitał, stopę i ratę.</p>
+  <p class="small muted">Powiązana seria pozwala wykryć zmianę raty (stopy) w księdze. Harmonogram liczy panel przy stałej bieżącej stopie, odsetki wg wybranego liczenia dni. „Wg wskaźnika”: WIBOR 3M — co 3 miesiące, 30/360, do grosza; POLSTR 1M — co miesiąc, dni/365, w górę do złotówki. Podaj kapitał na dzień ostatniej zapłaconej raty — wtedy pierwszy okres jest pełny. Gdy rata w banku się zmieni (nowa stawka, nadpłata), wpisz nowy kapitał, stopę i ratę.</p>
   <p class="actions-row">
     <button type="submit">{{ "Zapisz" if lo else "Dodaj kredyt" }}</button>
     {% if lo %}<a class="tap" href="{{ base }}/loan">Anuluj</a>{% endif %}
@@ -56,13 +79,38 @@
   </div>
   {% set pd = pendings[lo.id] %}{% set fc = forecasts[lo.id] %}
   {% if pd %}
-  <p><strong>Od {{ pd.reset.strftime('%d.%m') }} nowe oprocentowanie {{ pd.rate }}%</strong> (WIBOR 3M {{ pd.wibor }}% z {{ pd.quote_day.strftime('%d.%m') }}): rata ≈ {{ pd.installment | money("PLN") }} zamiast {{ pd.current | money("PLN") }}. <a class="tap" href="{{ base }}/loan?edit={{ lo.id }}#edit-loan">Zaktualizuj kredyt</a> o nowy kapitał, stopę i ratę z banku.</p>
+  <p><strong>Od {{ pd.reset.strftime('%d.%m') }} nowe oprocentowanie {{ pd.rate }}%</strong> ({{ indexes[pd.index] }} {{ pd.wibor }}% z {{ pd.quote_day.strftime('%d.%m') }}): rata ≈ {{ pd.installment | money("PLN") }} zamiast {{ pd.current | money("PLN") }}. <a class="tap" href="{{ base }}/loan?edit={{ lo.id }}#edit-loan">Zaktualizuj kredyt</a> o nowy kapitał, stopę i ratę z banku.</p>
   {% elif fc %}
   <p><strong>Od {{ fc.reset.strftime('%d.%m') }} rata ≈ {{ fc.installment | money("PLN") }}</strong>
     ({{ "wyższa" if fc.delta > 0 else "niższa" if fc.delta < 0 else "bez zmiany" }}{{ " o " ~ (fc.delta | abs | money("PLN")) if fc.delta }}).
-    <span class="small muted">WIBOR 3M {{ fc.wibor }}% z {{ fc.quote_day.strftime('%d.%m') }}, oprocentowanie {{ fc.rate }}%.
+    <span class="small muted">{{ indexes[fc.index] }} {{ fc.wibor }}% z {{ fc.quote_day.strftime('%d.%m') }}, oprocentowanie {{ fc.rate }}%.
     {{ "Stawka ustalona, bank użyje tego notowania." if fc.final else "Prognoza; bank ustali stawkę z notowania z " ~ fc.fixing.strftime('%d.%m') ~ "." }}</span></p>
   {% endif %}
+  {% if lo.auto_reprice %}
+  {% set nr = next_reprices[lo.id] %}
+  {% if nr %}<p class="small">Następne przeliczenie: {{ nr.strftime('%d.%m.%Y') }}, gdy będzie już notowanie z tego dnia.</p>{% endif %}
+  <details class="piggy-new">
+    <summary>Jak liczona jest rata</summary>
+    <ul class="small">
+      <li>Oprocentowanie to POLSTR 1M + marża. Zmienia się {{ reset_choices[lo.reset_months | string] }} w dniu raty.</li>
+      <li>Rata płacona w dniu zmiany idzie jeszcze po starej stopie, nowa stopa liczy dopiero następną.</li>
+      <li>Gdy dzień zmiany to sobota lub święto, liczy się notowanie z poprzedniego dnia roboczego.</li>
+      <li>Panel sam przelicza kredyt, gdy tylko ma notowanie (w dniu zmiany sprawdza je co godzinę) i daje znać dzwonkiem i powiadomieniem na telefon.</li>
+      <li>To wyliczenie panelu, nie banku. Gdy bank pobierze inną kwotę, popraw kredyt ręcznie — ręczna korekta nie jest nadpisywana, a następna zmiana stopy liczy się od wpisanych liczb.</li>
+    </ul>
+  </details>
+  <details class="piggy-new">
+    <summary>Powiadomienia na telefon</summary>
+    <ul class="small">
+      <li>W dniu raty: obecne oprocentowanie, o ile się zmieniło i jak to zmienia następną ratę. Przychodzi także, gdy stopa została bez zmian, jak tylko pojawi się notowanie.</li>
+      {% if rate_alert_pp %}<li>W trakcie miesiąca: gdy POLSTR 1M odbiegnie od stawki kredytu o co najmniej {{ "{:f}".format(rate_alert_pp.normalize()).replace(".", ",") }} p.p., z szacunkiem, o ile zmieniłaby się rata, gdyby tak zostało. Następne dopiero po kolejnym takim kroku w tę samą stronę. Próg zmienisz w opcjach add-onu.</li>
+      {% else %}<li>Powiadomienie o dużej zmianie wskaźnika w trakcie miesiąca jest wyłączone (próg 0 w opcjach add-onu).</li>{% endif %}
+      <li>Bez ustawionej w opcjach add-onu usługi podsumowań żadne z nich nie przychodzi.</li>
+    </ul>
+  </details>
+  {% endif %}
+  {% set rp = repriced[lo.id] %}
+  {% if rp %}<p class="small muted">Przeliczono automatycznie {{ rp.reset.strftime('%d.%m.%Y') }}: stawka {{ rp.old_rate }}% → {{ rp.rate }}%, kapitał po racie {{ rp.principal | money("PLN") }} (przed: {{ rp.old_principal | money("PLN") }} na {{ rp.old_principal_date.isoformat() | pldate }}{% if rp.old_installment %}, rata z banku sprzed: {{ rp.old_installment | money("PLN") }}{% endif %}).</p>{% endif %}
   <details class="piggy-new">
     <summary>Harmonogram</summary>
     <ul class="rows loan-rows">{% for i in sched[:12] %}
@@ -85,6 +133,10 @@
   </form>
 </section>
 {% endfor %}
+{% if rows %}
+{% include "_rate_chart.html" %}
+<script src="{{ base }}/static/rate-chart.js?v={{ version }}"></script>
+{% endif %}
 {% for lo, sm, sched in rows %}
 <section class="card" id="calc-{{ lo.id }}">
   <h2>Nadpłacić czy oszczędzać: {{ lo.name }}</h2>
@@ -95,13 +147,13 @@
     </div>
     <div class="inline">
       <label>Po nadpłacie
-        <select name="variant"><option value="shorten">Krótszy okres, rata bez zmian</option><option value="lower">Niższa rata, okres bez zmian</option></select>
+        <select name="variant"><option value="shorten">Krótszy okres, rata bez zmian</option><option value="lower"{{ " selected" if lo.reference_index == "POLSTR1M" }}>Niższa rata, okres bez zmian</option></select>
       </label>
       <label>Horyzont porównania
         <select name="months"><option value="12">12 miesięcy</option><option value="60">5 lat</option><option value="">Do końca kredytu</option></select>
       </label>
     </div>
-    <label class="calc-range">Zmiana WIBOR
+    <label class="calc-range">Zmiana {{ indexes[lo.reference_index] }}
       <span class="calc-range-row"><input type="range" name="wibor_delta" min="-3" max="5" step="0.25" value="0" oninput="this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value.replace('.',',')+' p.p.'"><output>0 p.p.</output></span>
     </label>
     <div class="inline">

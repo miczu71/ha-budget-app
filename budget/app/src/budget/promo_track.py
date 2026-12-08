@@ -3,8 +3,11 @@
 Postęp z księgi tylko dla śledzeń z `ledger`: banku z „millen” w nazwie albo ręcznie wpisanej
 edycji (M32 E2). Liczy się liczba zakupów kartą (`payments`) i suma wpływów (`income`) w okresie
 całej promocji oraz liczba transakcji bezgotówkowych w bieżącym miesiącu (`cashless`: karta i BLIK
-na kontach tego banku, bez przelewów własnych). Pozostałe warunki (`balance`, `manual`) odhacza
-użytkownik. Wypłacona premia trafia do `invest_asset` albo tylko do wpływów.
+na kontach tego banku, bez przelewów własnych). M41: wpływ w bieżącym miesiącu (`income_month`:
+liczy przelewy własne z innego banku, nie z tego samego) i nagroda (`reward`: wpływ dokładnie tej
+kwoty od startu). Pozostałe warunki (`balance`, `manual`) odhacza użytkownik. Wypłacona premia
+trafia do `invest_asset` albo tylko do wpływów. M41: „kroki z terminem” (`step`) to śledzenie bez
+licznika i premii — same warunki ręczne i data, zamykane statusem `done`.
 """
 
 from __future__ import annotations
@@ -33,16 +36,32 @@ KIND_LABELS = {
     "payments": "liczba płatności kartą",
     "cashless": "transakcje bezgotówkowe w miesiącu (karta, BLIK)",
     "income": "suma wpływów (zł)",
+    "income_month": "wpływ w miesiącu (zł)",
+    "reward": "nagroda (wpływ dokładnie tej kwoty)",
     "balance": "saldo na dzień (ręcznie)",
     "manual": "inny krok (ręcznie)",
+    "step": "krok z terminem (ręcznie)",
 }
 KINDS = tuple(KIND_LABELS)
+AI_KINDS = tuple(k for k in KINDS if k not in ("income_month", "reward", "step"))
+TARGET_KINDS = ("payments", "income", "cashless", "income_month", "reward")  # próg i licznik
+# wymóg wpływu co miesiąc nie łączy się w jednym śledzeniu z licznikami ani nagrodą
+INCOME_MONTH_CLASH = frozenset(TARGET_KINDS) - {"income_month"}
+EDITION_LABELS = {
+    "cashless": "Transakcje bezgotówkowe w miesiącu (karta, BLIK)",
+    "income_month": "Wpływ na konto w każdym miesiącu",
+    "reward": "Nagroda od banku (wpływ dokładnie tej kwoty)",
+    "steps": "Kroki z terminem (bez licznika)",
+}
+INCOME_REMIND_DAY = 25  # od tego dnia miesiąca alarm o brakującym wpływie
+INCOME_END_DAYS = 30  # dzwonek: tyle dni przed końcem okresu wymaganych wpływów
 LEDGER_BANK = "millen"
 REMIND_DAYS = 7  # dzwonek: tyle dni przed końcem, gdy warunki niespełnione
 INCOME_KINDS = (Kind.TRANSFER_IN.value, Kind.OTHER.value)
 CASHLESS_KINDS = tuple(k.value for k in sorted(PURCHASE_KINDS))
-CASHLESS_LABEL = "Transakcje bezgotówkowe w miesiącu (karta, BLIK)"
 CASHLESS_REMIND_DAYS = (14, 7, 2)  # push przed końcem edycji z niespełnionym licznikiem
+STEPS_REMIND_DAYS = (14, 7, 2)  # push przed terminem kroków (M41)
+STEPS_WARN_DAYS = 14  # dzwonek: od tylu dni przed terminem kroków ostrzeżenie
 USAGE_KEY = "invest_usage"
 SCHEMA_NAME = "warunki_promocji"
 SCHEMA: dict[str, Any] = {
@@ -54,7 +73,7 @@ SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": list(KINDS)},
+                    "kind": {"type": "string", "enum": list(AI_KINDS)},
                     "label": {"type": "string"},
                     "target": {"type": "number"},
                 },
@@ -70,6 +89,13 @@ SCHEMA: dict[str, Any] = {
 
 class PromoError(InvestError):
     pass
+
+
+def blocked_kinds(kinds: AbstractSet[str]) -> frozenset[str]:
+    """Rodzaje warunków, których nie można dodać do śledzenia z warunkami `kinds`."""
+    if "income_month" in kinds:
+        return INCOME_MONTH_CLASH
+    return frozenset() if kinds.isdisjoint(INCOME_MONTH_CLASH) else frozenset({"income_month"})
 
 
 @dataclass(frozen=True)
@@ -116,7 +142,37 @@ class Track:
 
     @property
     def met(self) -> bool:
+        if self.monthly_income:  # warunek na cały okres: nie ma czego „odbierać”
+            return False
         return bool(self.conditions) and all(c.met for c in self.conditions)
+
+    @property
+    def steps(self) -> bool:
+        """„Kroki z terminem” (M41): są kroki i żadnego licznika."""
+        kinds = {c.kind for c in self.conditions}
+        return "step" in kinds and kinds.isdisjoint(TARGET_KINDS)
+
+    @property
+    def blocked_kinds(self) -> frozenset[str]:
+        return blocked_kinds({c.kind for c in self.conditions})
+
+    @property
+    def monthly_income(self) -> Condition | None:
+        return next((c for c in self.conditions if c.kind == "income_month"), None)
+
+    @property
+    def reward_missing(self) -> bool:
+        return any(c.kind == "reward" and not c.met for c in self.conditions)
+
+    def income_missing(self, today: date) -> bool:
+        """Od 25. dnia miesiąca w okresie śledzenia, gdy wymaganego wpływu jeszcze nie ma."""
+        c = self.monthly_income
+        return (
+            c is not None
+            and not c.met
+            and today.day >= INCOME_REMIND_DAY
+            and self.start <= today <= self.end
+        )
 
     @property
     def cashless(self) -> Condition | None:
@@ -161,6 +217,69 @@ def _ledger_bank(bank: str | None) -> str | None:
     return LEDGER_BANK if LEDGER_BANK in bank.lower() else bank
 
 
+# konto `a` należy do banku śledzenia (parametry: bank, bank); Millennium po fragmencie nazwy
+BANK_WHERE = (
+    "(a.bank = ? COLLATE NOCASE OR "
+    f"(? = '{LEDGER_BANK}' AND instr(lower(a.bank), '{LEDGER_BANK}') > 0))"
+)
+
+
+def _credits(
+    conn: sqlite3.Connection, bank: str | None, start: date, end: date
+) -> list[sqlite3.Row]:
+    """Wpływy na konta `current` banku zaksięgowane w `start`..`end`."""
+    placeholders = ", ".join("?" * len(INCOME_KINDS))
+    return conn.execute(
+        "SELECT t.* FROM txn t JOIN account a ON a.id = t.account_id "
+        f"WHERE a.kind = 'current' AND {BANK_WHERE} AND t.kind IN ({placeholders}) "
+        "AND t.status = 'BOOK' AND t.amount NOT LIKE '-%' AND t.booking_date BETWEEN ? AND ?",
+        (bank, bank, *INCOME_KINDS, start.isoformat(), end.isoformat()),
+    ).fetchall()
+
+
+def _within_bank(
+    conn: sqlite3.Connection, bank: str | None, rows: list[sqlite3.Row], savings: AbstractSet[int]
+) -> set[int]:
+    """Wpływy będące przerzuceniem własnych pieniędzy w obrębie tego samego banku."""
+    numbers = {
+        ledger._nrb(r["iban"])
+        for r in conn.execute(f"SELECT a.iban FROM account a WHERE {BANK_WHERE}", (bank, bank))
+        if r["iban"]
+    }
+    codes = {n[2:6] for n in numbers}  # numer rozliczeniowy banku w NRB
+    numbers |= {
+        r[0]
+        for r in conn.execute("SELECT account_number FROM savings_account")
+        if r[0][2:6] in codes
+    }
+    out = set()
+    for t in rows:
+        paired = t["transfer_group"] is not None or int(t["id"]) in savings
+        # druga strona: ta sama grupa albo para konto ↔ oszczędności
+        pair = (
+            paired
+            and conn.execute(
+                "SELECT 1 FROM txn o JOIN account a ON a.id = o.account_id "
+                f"WHERE {BANK_WHERE} AND o.account_id != ? AND o.status = 'BOOK' "
+                "AND (o.transfer_group = ? OR (? AND o.amount = '-' || ? "
+                "AND abs(julianday(o.booking_date) - julianday(?)) <= ?))",
+                (
+                    bank,
+                    bank,
+                    t["account_id"],
+                    t["transfer_group"],
+                    int(t["id"]) in savings,
+                    t["amount"],
+                    t["booking_date"],
+                    ledger.TRANSFER_WINDOW.days,
+                ),
+            ).fetchone()
+        )
+        if pair or ledger._nrb(t["counterparty_account"]) in numbers:
+            out.add(int(t["id"]))
+    return out
+
+
 def _progress(
     conn: sqlite3.Connection,
     r: sqlite3.Row,
@@ -168,12 +287,27 @@ def _progress(
     today: date,
     savings: AbstractSet[int],  # przelew z własnych oszczędności to nie wpływ
 ) -> Decimal | None:
-    if not t["ledger"] or r["kind"] not in ("payments", "income", "cashless"):
+    if not t["ledger"] or r["kind"] not in TARGET_KINDS:
         return None
     start, end = date.fromisoformat(t["start_date"]), date.fromisoformat(t["end_date"])
-    if r["kind"] == "cashless":  # miesięczny: bieżący miesiąc przycięty do okresu edycji
-        lo, hi = max(month_start(today), start), min(card.last_day(today), end)
+    # liczniki miesięczne: bieżący miesiąc przycięty do okresu edycji
+    lo, hi = max(month_start(today), start), min(card.last_day(today), end)
+    if r["kind"] == "cashless":
         return Decimal(count_cashless(conn, t["bank"], lo, hi))
+    bank = _ledger_bank(t["bank"])
+    if r["kind"] == "income_month":
+        rows = _credits(conn, bank, lo, hi)
+        own = _within_bank(conn, bank, rows, savings)
+        return money.total(row["amount"] for row in rows if int(row["id"]) not in own)
+    if r["kind"] == "reward":  # bank nie płaci nagrody przelewem własnym
+        target = Decimal(r["target"])
+        found = any(
+            Decimal(row["amount"]) == target
+            and row["transfer_group"] is None
+            and int(row["id"]) not in savings
+            for row in _credits(conn, bank, start, date.max)
+        )
+        return target if found else Decimal(0)
     if r["kind"] == "payments":
         return Decimal(card.count_purchases(conn, start, end, _ledger_bank(t["bank"])))
     placeholders = ", ".join("?" * len(INCOME_KINDS))
@@ -250,10 +384,13 @@ def active_for_bank(
     savings_ids: AbstractSet[int] | None = None,
 ) -> Track | None:
     """Aktywna edycja banku, którego nazwa zawiera `bank_like` (bez wielkości liter), z `today`
-    w okresie; przy kilku ta o najpóźniejszym końcu. `savings_ids` jak w `tracks`."""
+    w okresie; przy kilku ta o najpóźniejszym końcu. `savings_ids` jak w `tracks`.
+    Śledzenia wpływu, nagrody i kroków (M41) to nie promocja oszczędności — pomijane."""
     row = conn.execute(
         "SELECT * FROM promo_track WHERE status = 'active' AND instr(lower(bank), lower(?)) > 0 "
-        "AND start_date <= ? AND end_date >= ? ORDER BY end_date DESC, id DESC LIMIT 1",
+        "AND start_date <= ? AND end_date >= ? AND NOT EXISTS (SELECT 1 FROM promo_condition c "
+        "WHERE c.track_id = promo_track.id AND c.kind IN ('income_month', 'reward', 'step')) "
+        "ORDER BY end_date DESC, id DESC LIMIT 1",
         (bank_like, today.isoformat(), today.isoformat()),
     ).fetchone()
     if row is None:
@@ -302,9 +439,12 @@ def start_edition(
     title: str,
     start_day: date,
     end_day: date,
-    threshold: int,
+    threshold: int | str,
+    kind: str = "cashless",
+    steps: str = "",
 ) -> int:
-    """Edycja promocji wpisana ręcznie (M32 E2): okres, próg i licznik transakcji z księgi.
+    """Edycja promocji wpisana ręcznie (M32 E2): okres, próg i licznik z księgi (`kind`).
+    Rodzaj `steps` (M41) nie ma progu ani licznika: każdy wiersz `steps` to krok do odhaczenia.
 
     Parametry edycji to stan wpisany przez użytkownika; parser regulaminu (E3) ich nie ustawia."""
     clean_bank, clean_title = " ".join(bank.split())[:40], " ".join(title.split())[:80]
@@ -316,21 +456,41 @@ def start_edition(
     clean_bank = banks[clean_bank.casefold()]
     if end_day < start_day:
         raise PromoError("Koniec promocji nie może być przed jej początkiem.")
-    if not 1 <= threshold <= 100:
-        raise PromoError("Próg transakcji: od 1 do 100.")
+    if kind not in EDITION_LABELS:
+        raise PromoError("Wybierz rodzaj licznika.")
+    raw = str(threshold).strip()
+    labels = [line for line in steps.splitlines() if line.strip()]
+    if kind == "steps":
+        if not labels:
+            raise PromoError("Wpisz co najmniej jeden krok.")
+    elif kind == "cashless":
+        if not (raw.isdecimal() and 1 <= int(raw) <= 100):
+            raise PromoError("Próg transakcji: od 1 do 100.")
+    else:
+        amount = parse_amount(raw, "kwotę")
+        if amount is None:
+            raise PromoError("Podaj kwotę.")
+        raw = str(amount)
     cur = conn.execute(
         "INSERT INTO promo_track (bank, title, start_date, end_date, ledger, created_at) "
-        "VALUES (?, ?, ?, ?, 1, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?)",
         (
             clean_bank,
             clean_title or f"{clean_bank} — promocja",
             start_day.isoformat(),
             end_day.isoformat(),
+            int(kind != "steps"),
             now_iso(),
         ),
     )
     track_id = int(cur.lastrowid or 0)
-    add_condition(conn, track_id, "cashless", CASHLESS_LABEL, str(threshold))
+    if kind == "steps":
+        for label in labels:
+            add_condition(conn, track_id, "step", label)
+        return track_id
+    add_condition(conn, track_id, kind, EDITION_LABELS[kind], raw)
+    if kind == "reward":
+        set_bonus(conn, track_id, raw)
     return track_id
 
 
@@ -375,8 +535,14 @@ def add_condition(
         raise PromoError("Wybierz rodzaj warunku.")
     if not clean:
         raise PromoError("Opisz warunek.")
+    existing = {
+        r[0]
+        for r in conn.execute("SELECT kind FROM promo_condition WHERE track_id = ?", (track_id,))
+    }
+    if kind in blocked_kinds(existing):
+        raise PromoError("Wymóg wpływu co miesiąc i liczniki śledź osobno.")
     value = parse_amount(target, "wartość warunku")
-    if kind in ("payments", "income", "cashless") and value is None:
+    if kind in TARGET_KINDS and value is None:
         raise PromoError("Podaj próg warunku, np. 5 płatności albo 1000 zł.")
     cur = conn.execute(
         "INSERT INTO promo_condition (track_id, kind, label, target, proposed) "
@@ -407,10 +573,18 @@ def delete_condition(conn: sqlite3.Connection, condition_id: int) -> None:
 
 
 def set_status(conn: sqlite3.Connection, track_id: int, status: str) -> None:
-    if status not in ("failed", "cancelled", "active"):
+    if status not in ("failed", "cancelled", "active", "done"):
         raise PromoError("Nieznany status.")
     if _track_row(conn, track_id)["status"] == "paid":
         raise PromoError("Premia jest już odebrana.")
+    if (
+        status == "done"
+        and not conn.execute(
+            "SELECT 1 FROM promo_condition WHERE track_id = ? AND kind IN ('step', 'income_month')",
+            (track_id,),
+        ).fetchone()
+    ):
+        raise PromoError("Zamknąć można tylko śledzenie z krokami albo z wymogiem wpływu.")
     conn.execute("UPDATE promo_track SET status = ? WHERE id = ?", (status, track_id))
 
 
@@ -474,7 +648,7 @@ def parse_proposal(result: dict[str, Any]) -> Proposal:
         bonus = None
     out = []
     for raw in result.get("conditions") or []:
-        if not isinstance(raw, dict) or raw.get("kind") not in KINDS:
+        if not isinstance(raw, dict) or raw.get("kind") not in AI_KINDS:
             continue
         label = " ".join(str(raw.get("label", "")).split())[:120]
         try:

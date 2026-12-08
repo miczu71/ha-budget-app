@@ -4,7 +4,7 @@ Używany przez kafelki strony głównej (M16) i zakładki u góry (M28)."""
 from __future__ import annotations
 
 import sqlite3
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from budget.storage import db
 
@@ -25,10 +25,14 @@ class Layout:
         self.items = items
         self.pinned = pinned
 
+    def read_saved(self, conn: sqlite3.Connection) -> dict[str, Any]:
+        """Zapisany słownik układu (do nadpisania, gdy format się zmienia)."""
+        return db.kv_get(conn, self.kv_key) or {}
+
     def load(self, conn: sqlite3.Connection) -> list[Item]:
         """Zapisany układ; nieznane klucze odpadają, nowe pozycje są widoczne i stają za swoim
         poprzednikiem z domyślnej kolejności (bez niego — na końcu)."""
-        saved = db.kv_get(conn, self.kv_key) or {}
+        saved = self.read_saved(conn)
         keys = list(self.items)
         order = [k for k in saved.get("order", []) if k in self.items and k not in self.pinned]
         for i, k in enumerate(keys):

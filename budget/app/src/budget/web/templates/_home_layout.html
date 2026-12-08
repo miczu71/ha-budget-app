@@ -10,21 +10,41 @@
   <button type="submit" class="secondary layout-btn" aria-label="{{ label }}" title="{{ label }}"{% if disabled %} disabled{% endif %}>{{ icon(d) }}</button>
 </form>
 {%- endmacro %}
-<section class="card" id="layout">
-  <h2>{{ lay.title }}</h2>
-  <p class="small muted">{{ lay.intro }} Układ jest wspólny dla wszystkich urządzeń.</p>
-  <ul class="layout-list">
-    {% for t in layout %}
+{% macro row(t, up_off, down_off, pinned=False) %}
     <li class="layout-row{{ ' off' if t.hidden }}">
-      <span class="layout-name">{{ t.name }}{% if t.hidden %} <span class="small muted">(ukryty)</span>{% endif %}{% if t.pinned %} <span class="small muted">(zawsze pierwsza)</span>{% endif %}</span>
-      {% if not t.pinned %}{{ act("move", t.key, "Wyżej: " ~ t.name, "M12 19V5M5 12l7-7 7 7", '<input type="hidden" name="delta" value="-1">', loop.first or loop.previtem.pinned) }}
-      {{ act("move", t.key, "Niżej: " ~ t.name, "M12 5v14m7-7-7 7-7-7", '<input type="hidden" name="delta" value="1">', loop.last) }}
+      <span class="layout-name">{{ t.name }}{% if t.hidden %} <span class="small muted">(ukryty)</span>{% endif %}{% if pinned %} <span class="small muted">(zawsze pierwsza)</span>{% endif %}</span>
+      {% if not pinned %}{{ act("move", t.key, "Wyżej: " ~ t.name, "M12 19V5M5 12l7-7 7 7", '<input type="hidden" name="delta" value="-1">', up_off) }}
+      {{ act("move", t.key, "Niżej: " ~ t.name, "M12 5v14m7-7-7 7-7-7", '<input type="hidden" name="delta" value="1">', down_off) }}
       {{ act("toggle", t.key, ("Pokaż: " if t.hidden else "Ukryj: ") ~ t.name,
              "M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20" if t.hidden
              else "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0") }}{% endif %}
     </li>
+{% endmacro %}
+<section class="card" id="layout">
+  <h2>{{ lay.title }}</h2>
+  <p class="small muted">{{ lay.intro }} Układ jest wspólny dla wszystkich urządzeń.</p>
+  {% if lay.grouped %}
+  <h3 class="layout-group">Stałe</h3>
+  <ul class="layout-list">
+    {% for t in nav_pinned %}
+    <li class="layout-row"><span class="layout-name">{{ t.name }} <span class="small muted">(zawsze na pasku)</span></span></li>
     {% endfor %}
   </ul>
+  {% for group, items in nav_groups.items() %}
+  <h3 class="layout-group">{{ group }}</h3>
+  <ul class="layout-list">
+    {% for t in items %}
+    {{ row(t, loop.first, loop.last) }}
+    {% endfor %}
+  </ul>
+  {% endfor %}
+  {% else %}
+  <ul class="layout-list">
+    {% for t in layout %}
+    {{ row(t, loop.first or loop.previtem.pinned, loop.last, t.pinned) }}
+    {% endfor %}
+  </ul>
+  {% endif %}
   <div class="layout-foot">
     <form method="post" action="{{ base }}{{ lay.url }}/reset" hx-post="{{ base }}{{ lay.url }}/reset" hx-target="#layout" hx-swap="outerHTML"><button type="submit" class="secondary tap">Przywróć domyślny</button></form>
     <a class="button tap" href="{{ base }}{{ lay.done }}">Gotowe</a>

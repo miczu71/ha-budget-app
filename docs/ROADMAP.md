@@ -61,7 +61,9 @@ jawne „go” przed następnym).
 | M38 | **Faktury ze sklepów z Gmaila** — stack `faktury-sklepy` czyta PDF-y z poczty do `faktury.json` | wydane (0.80.x), `ROADMAP_M38.md` |
 | M39 | **Dzwonek po synchronizacji** — alerty wydatków, push, przed odnowieniem, opłaty bankowe | ✅ 0.83.0 2026-12-05, `ROADMAP_M39.md` |
 | M40 | **Gwarancje i zwroty** — rejestr gwarancji z faktur, oczekiwane zwroty z parowaniem i alarmem | wydane 0.84.0 (2026-12-05), `ROADMAP_M40.md` |
+| M41 | **Kredyt na POLSTR 1M i grupowana nawigacja** — konwencja liczenia rat, notowania, automatyczne przeliczanie; [`PLAN_M41.md`](PLAN_M41.md) | kod i review gotowe 2026-12-08; wydanie 0.85.0 |
 | M41 | **Roczny koszt domu** (ekran „Dom”) | odłożone 2026-12-05: brak podziału rat na odsetki i kapitał przed 14.09.2026 |
+| M42 | **Porównanie kosztu odsetek** dwóch kredytów na ekranie Kredyt, narastająco | po 0.85.0, na 0.86.0; zakres do potwierdzenia przed kodem |
 
 Mapowanie starego planu (SPEC §10) na nowy: storage+dedup → M2; sync_service, panel, pakowanie,
 HA publisher (podstawy) → M3; kategoryzacja → M4/M7; `budget_engine` → M5; import CSV → M2;

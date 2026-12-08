@@ -6,7 +6,8 @@ aktywne.
 
 - **Inna kwota** — ostatni zapłacony termin z bieżącego albo poprzedniego miesiąca ma kwotę
   poza `oczekiwana ± tolerancja`. „Przyjmij nową” zmienia oczekiwaną kwotę (karta znika, bo
-  różnica jest zerowa), „jednorazowo” zapisuje decyzję dla tego terminu.
+  różnica jest zerowa), „jednorazowo” zapisuje decyzję dla tego terminu. Seria rat kredytu
+  porównuje z ratą z harmonogramu w miesiącu terminu (M41 E3).
 - **Spóźniona** — termin z bieżącego albo poprzedniego miesiąca bez płatności po oknie.
   „Pomiń ten okres” zapisuje decyzję; termin dostaje status „pominięte”.
 - **Ustała** — dwa ostatnie minione terminy bez płatności (pominięty termin przerywa serię
@@ -21,7 +22,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from budget import money
+from budget import loan, money
 from budget.recurring import schedule
 from budget.recurring import series as S
 from budget.recurring.schedule import Acks, Due
@@ -59,13 +60,13 @@ def _amount_change(s: Series, rows: Sequence[Due], acks: Acks, recent: date) -> 
     if last.due < recent:
         return None
     amount = last.paid_amount
-    if abs(amount - s.expected_amount) <= s.tolerance:
+    expected = last.series.expected_amount  # dla serii rat: z harmonogramu miesiąca terminu
+    if abs(amount - expected) <= s.tolerance:
         return None
     if acks.get((s.id, _period(last), AMOUNT)) == DECISIONS[AMOUNT]:
         return None
     detail = (
-        f"termin {last.due:%Y-%m-%d}: zapłacono {money.fmt(amount)} "
-        f"zamiast {money.fmt(s.expected_amount)}"
+        f"termin {last.due:%Y-%m-%d}: zapłacono {money.fmt(amount)} zamiast {money.fmt(expected)}"
     )
     return Change(s, AMOUNT, _period(last), detail, amount)
 
@@ -80,6 +81,7 @@ def detect(
     acks: Acks,
     today: date,
     overrides: schedule.Overrides | None = None,
+    plans: loan.Plans | None = None,
 ) -> list[Change]:
     """Zmiany aktywnych serii, na które użytkownik jeszcze nie zdecydował."""
     recent = add_months(month_start(today), -1)  # tylko bieżący i poprzedni miesiąc
@@ -87,7 +89,7 @@ def detect(
     for s in series:
         if s.status != "active":
             continue
-        rows = schedule.history(s, members.get(s.id, []), today, acks, overrides)
+        rows = schedule.history(s, members.get(s.id, []), today, acks, overrides, plans)
         if not rows:
             continue
         if change := _amount_change(s, rows, acks, recent):

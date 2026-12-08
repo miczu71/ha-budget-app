@@ -172,3 +172,14 @@ def test_for_db_assigns_once_per_database_state(
     ch.for_db(snap, TODAY)
     ch.for_db(snap, TODAY)
     assert len(calls) == 1
+
+
+def test_loan_series_is_compared_with_the_amount_of_the_due_month() -> None:
+    s = make(anchor=10)  # oczekiwana 100, harmonogram mówi co innego
+    plans = {1: {date(2026, 9, 1): Decimal("70.00"), date(2026, 10, 1): Decimal("130.00")}}
+    txns = monthly((date(2026, 9, 10), "-70.00"), (date(2026, 10, 10), "-130.00"))
+    assert ch.detect([s], {1: txns}, {}, TODAY, plans=plans) == []
+    assert ch.detect([s], {1: txns[:1]}, {}, date(2026, 9, 20), plans=plans) == []
+    off = monthly((date(2026, 9, 10), "-70.00"), (date(2026, 10, 10), "-100.00"))
+    (found,) = ch.detect([s], {1: off}, {}, TODAY, plans=plans)
+    assert found.kind == ch.AMOUNT and "zamiast 130.00" in found.detail

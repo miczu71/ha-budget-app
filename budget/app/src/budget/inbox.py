@@ -501,18 +501,22 @@ def rotation_card(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> 
 
 
 def loan_rate(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
-    """Rata kredytu w księdze inna niż w harmonogramie — zmienił się WIBOR albo marża (M9 E2)."""
+    """Rata kredytu w księdze inna niż w harmonogramie — zmienił się wskaźnik albo marża (M9 E2)."""
     out = []
     for lo in loan.all_loans(conn):
         if lo.series_id is None:
             continue
         paid = ctx.snap.members().get(lo.series_id, [])
-        d = loan.drift(loan.schedule(lo), paid[-1].day, abs(paid[-1].amount)) if paid else None
+        if not paid:
+            continue
+        rows = loan.history(conn, lo) + loan.schedule(lo)
+        d = loan.drift(rows, paid[-1].day, abs(paid[-1].amount))
         if d is None:
             continue
         detail = (
             f"Rata {d.day:%d.%m}: {summary.zl(d.paid)} w banku, {summary.zl(d.expected)} w "
-            "harmonogramie. Zmienił się WIBOR lub marża? Wpisz nowy kapitał i stopę."
+            f"harmonogramie. Zmienił się {loan.INDEXES[lo.reference_index]} lub marża? "
+            "Wpisz nowy kapitał i stopę."
         )
         out.append(
             Item(
@@ -528,28 +532,45 @@ def loan_rate(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list
 
 
 def loan_reset(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
-    """Bank zmienił oprocentowanie (WIBOR), a kredyt w panelu jest sprzed zmiany (M9 E4)."""
+    """Bank zmienił oprocentowanie (wskaźnik): kredyt w panelu jest sprzed zmiany (M9 E4) albo
+    właśnie przeliczył go add-on (M41 E3b)."""
     out = []
     for lo in loan.all_loans(conn):
         fc = loan_sim.pending(conn, lo, ctx.today)
         if fc is None:
+            if done := loan_sim.repriced(conn, lo, ctx.today, summary.LOAN_RESET_DAYS):
+                detail = (
+                    f"{loan.INDEXES[done.index]} {loan.fmt_rate(done.quote)}% "
+                    f"z {done.quote_day:%d.%m}: "
+                    f"przeliczono, nowa rata {summary.zl(done.installment)} "
+                    f"zamiast {summary.zl(done.previous)}."
+                )
+                rate = loan.fmt_rate(done.rate)
+                title = f"{lo.name}: od {done.reset:%d.%m} nowe oprocentowanie {rate}%"
+                out.append(Item("loan_reset", title, 1, f"/loan#loan-{lo.id}", "info", detail))
             continue
         detail = (
-            f"WIBOR 3M {fc.wibor}% z {fc.quote_day:%d.%m}: rata ≈ {summary.zl(fc.installment)} "
+            f"{loan.INDEXES[fc.index]} {loan.fmt_rate(fc.wibor)}% z {fc.quote_day:%d.%m}: "
+            f"rata ≈ {summary.zl(fc.installment)} "
             f"zamiast {summary.zl(fc.current)}. Wpisz nowy kapitał, stopę i ratę z banku."
         )
-        title = f"{lo.name}: od {fc.reset:%d.%m} nowe oprocentowanie {fc.rate}%"
+        title = f"{lo.name}: od {fc.reset:%d.%m} nowe oprocentowanie {loan.fmt_rate(fc.rate)}%"
         out.append(Item("loan_reset", title, 1, f"/loan?edit={lo.id}#edit-loan", "warn", detail))
     return out
 
 
 def wibor_error(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
-    """Odczyt notowań WIBOR nie działa od kilku dni (M9 E4): prognoza raty jest nieaktualna."""
-    err = wibor.error(conn)
-    if err is None or (ctx.now - err[1]).days < wibor.ERROR_ALERT_DAYS:
-        return []
-    detail = f"Od {err[1]:%d.%m}: {err[0]}. Prognoza raty kredytu korzysta ze starych notowań."
-    return [Item("wibor_error", "Nie mogę odczytać WIBOR 3M", 1, "/loan", "warn", detail)]
+    """Odczyt notowań nie działa od kilku dni (M9 E4): prognoza raty jest nieaktualna. Tylko
+    wskaźniki, na których są kredyty."""
+    out = []
+    for index in sorted({lo.reference_index for lo in loan.all_loans(conn)}):
+        err = wibor.error(conn, index)
+        if err is None or (ctx.now - err[1]).days < wibor.ERROR_ALERT_DAYS:
+            continue
+        title = f"Nie mogę odczytać {loan.INDEXES[index]}"
+        detail = f"Od {err[1]:%d.%m}: {err[0]}. Prognoza raty kredytu korzysta ze starych notowań."
+        out.append(Item("wibor_error", title, 1, "/loan", "warn", detail))
+    return out
 
 
 def invest_source_error(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
@@ -640,6 +661,54 @@ def cashless_card(t: promo_track.Track, counter: promo_track.Condition, today: d
     )
 
 
+def income_cards(t: promo_track.Track, income: promo_track.Condition, today: date) -> list[Item]:
+    """Wymóg wpływu co miesiąc (M41): brak w tym miesiącu oraz zbliżający się lub miniony
+    koniec okresu z warunkami, których pilnuje użytkownik."""
+    out = []
+    if t.income_missing(today):
+        month = f"{summary.MONTH_NAMES[today.month - 1]} {today.year}"
+        out.append(
+            Item(
+                "promo_income",
+                f"{t.bank}: brakuje wpływu za {month}",
+                1,
+                "/invest#promos",
+                "warn",
+                f"{t.title}: {summary.income_state(income)}",
+            )
+        )
+    days = t.days_left(today)
+    if days <= promo_track.INCOME_END_DAYS:
+        end = f"{t.end:%d.%m.%Y}"
+        title = f"wymagane wpływy do {end}" if days >= 0 else f"okres wpływów minął {end}"
+        manual = "; ".join(
+            c.label for c in t.conditions if c.progress is None and c.kind != "income_month"
+        )
+        detail = f"{t.title}." + (f" Sprawdź sam: {manual}." if manual else "")
+        out.append(Item("promo_income", f"{t.bank}: {title}", 1, "/invest#promos", "info", detail))
+    return out
+
+
+def steps_card(t: promo_track.Track, today: date) -> Item:
+    """„Kroki z terminem” (M41): od dodania lista nieodhaczonych, po wszystkich „zamknij”.
+    Tytuł zmienia się z progiem ostrzeżenia, więc karta ukryta wcześniej wraca."""
+    name = f"{t.bank}: {t.title}"
+    left = "; ".join(c.label for c in t.conditions if not c.met)
+    severity: Severity = "info"
+    days = t.days_left(today)
+    if not left:
+        title = f"{name} — kroki zrobione, zamknij"
+        detail = "Wszystko odhaczone. Zamknij śledzenie w „Promocjach w toku”."
+    else:
+        end = f"{t.end:%d.%m.%Y}"
+        title, detail = f"{name} — kroki do {end}", f"Zostało: {left}."
+        if days < 0:
+            title, severity = f"{name} — termin kroków minął {end}", "warn"
+        elif days <= promo_track.STEPS_WARN_DAYS:
+            title, severity = f"{name} — kończy się czas na kroki ({end})", "warn"
+    return Item("promo_track", title, 1, "/invest#promos", severity, detail)
+
+
 def promo_track_due(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
     """Promocja w toku: warunki spełnione (odbierz premię) albo koniec blisko lub minął (M22 E5)."""
     out = []
@@ -647,12 +716,18 @@ def promo_track_due(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -
         conn, status="active", today=ctx.today, savings_ids=ctx.snap.savings_ids()
     ):
         days = t.days_left(ctx.today)
+        if t.steps:
+            out.append(steps_card(t, ctx.today))
+            continue
+        income = t.monthly_income
+        if income:
+            out += income_cards(t, income, ctx.today)
         counter = t.cashless
         if counter and days >= 0:  # edycja z licznikiem miesięcznym (M32 E2): „zrób jeszcze N”
             if not counter.met and t.start <= ctx.today:  # przed startem edycji nic nie brakuje
                 out.append(cashless_card(t, counter, ctx.today))
             continue
-        if not t.remind(ctx.today):
+        if income or not t.remind(ctx.today):
             continue
         bonus = f" Premia {summary.zl(t.bonus)}." if t.bonus else ""
         severity: Severity = "warn"
@@ -662,6 +737,9 @@ def promo_track_due(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -
                 f"Odbierz premię.{bonus}",
                 "info",
             )
+        elif days < 0 and t.reward_missing:
+            title = f"{t.bank}: nagroda nie przyszła (termin {t.end:%d.%m.%Y})"
+            detail = f"{t.title}: brak wpływu nagrody — sprawdź w banku.{bonus}"
         elif days < 0:
             title = f"{t.bank}: promocja się skończyła"
             detail = f"Termin minął {t.end:%d.%m} — oznacz wynik.{bonus}"

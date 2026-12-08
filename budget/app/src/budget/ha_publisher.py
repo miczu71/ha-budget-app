@@ -467,6 +467,7 @@ def loan_entities(conn: sqlite3.Connection, today: date) -> list[Entity]:
                 "mdi:home-city-outline",
                 _amount(sm.principal),
                 rate=str(lo.rate),
+                reference_index=lo.reference_index,
                 installment=_amount(sm.installment),
                 installments_left=sm.count,
                 payoff_date=sm.payoff.isoformat() if sm.payoff else None,

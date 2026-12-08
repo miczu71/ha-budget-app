@@ -37,6 +37,7 @@ options:
   stocks_entity_prefix: "sensor.nokia_tracker_"
   consent_warning_days: 14
   forecast_buffer: 0
+  loan_rate_alert_pp: 0.1
   currency: "PLN"
   month_start_day: 1
   ai_base_url: ""
@@ -61,6 +62,7 @@ schema:
   stocks_entity_prefix: "match(^(sensor\\.[a-z0-9_]+_)?$)?"
   consent_warning_days: "int(1,60)"
   forecast_buffer: "int(0,1000000)"
+  loan_rate_alert_pp: "float(0,5)?"
   currency: str
   month_start_day: "int(1,28)"
   ai_base_url: "match(^(https?://\\S+)?$)?"

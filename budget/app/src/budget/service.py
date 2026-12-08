@@ -33,10 +33,12 @@ from budget import (
     ledger,
     lidl_link,
     loan,
+    loan_sim,
     networth,
     notifications,
     promo_watch,
     promo_watch_velo,
+    rate_history,
     refunds,
     savings,
     sessions,
@@ -64,6 +66,7 @@ PAYDAY_PUSH_DAYS = 3  # wypłata wykryta przy synchronizacji bywa o dzień spó�
 PUSHED_KEY = "alerts_pushed"  # kv (M39 E2): {str(txn_id): data transakcji ISO} wysłanych pushy
 
 SESSION_CHECK_EVERY = timedelta(hours=6)
+RATE_RETRY = 3600  # s — ponowny odczyt notowania w dniu zmiany stopy kredytu (M41 E5b)
 REFRESH_DEBOUNCE = 2.0  # s — seria zapisów w panelu = jedno odświeżenie encji
 MIDNIGHT_OFFSET = timedelta(seconds=5)
 
@@ -435,7 +438,12 @@ class Service:
             return
         try:
             async with self.lock:  # poranna synchronizacja najpierw
-                due = summary.due(self.snapshot, self.now(), self.invest_due)
+                due = summary.due(
+                    self.snapshot,
+                    self.now(),
+                    self.invest_due,
+                    self.settings.loan_rate_alert_pp,
+                )
             for msg in due:
                 await self.send_summary(msg)
                 summary.mark_sent(self.conn, msg)
@@ -457,17 +465,32 @@ class Service:
             log.exception("Monitor regulaminu Velobanku padł")
 
     async def watch_wibor(self) -> None:
-        """Odczyt notowań WIBOR 3M (M9 E4) — tylko gdy jest kredyt."""
+        """Odczyt notowań każdego wskaźnika, na którym jest kredyt (M9 E4, M41 E2), potem
+        przeliczenie kredytów po zmianie stopy (M41 E3b)."""
         loans = loan.all_loans(self.conn)
-        if loans:
-            today = self.now().date()
+        today = self.now().date()
+        for index in sorted({lo.reference_index for lo in loans}):
             wanted = [
-                wibor.fixing_day(d)
+                wibor.fixing_day(d, index)
                 for lo in loans
-                if lo.rate_reset_date
-                for d in loan.resets(lo.rate_reset_date, today)
+                if lo.reference_index == index and lo.rate_reset_date
+                for d in (*loan_sim.reset_dates(lo, today), *loan_sim.due_resets(lo, today))
+                if d
             ]
-            await wibor.refresh(self.conn, self.now(), wanted)
+            await wibor.refresh(self.conn, self.now(), index, list(dict.fromkeys(wanted)))
+        try:
+            if loan_sim.reprice(self.conn, today):
+                self.refresh_soon()
+        except Exception:  # pętla podsumowań nie może umrzeć
+            log.exception("Przeliczenie kredytu nieudane")
+
+    async def watch_rate_history(self) -> None:
+        """Historia stóp do wykresu na ekranie Kredyt (M41 E5) — tylko gdy jest kredyt."""
+        try:
+            if loan.all_loans(self.conn):
+                await rate_history.refresh(self.conn, self.now())
+        except Exception:  # pętla podsumowań nie może umrzeć
+            log.exception("Błąd historii stóp")
 
     async def watch_invest(self) -> None:
         """Oferty obligacji, rankingu i blogów (M22 E2/E3) — raz na dobę, mimo restartów."""
@@ -516,17 +539,41 @@ class Service:
         except Exception:  # pętla podsumowań nie może umrzeć
             log.exception("Błąd uzasadnienia rekomendacji")
 
+    def awaiting_rate(self) -> bool:
+        """Dzień zmiany stopy bez notowania (M41 E5b): pętla sprawdza je co godzinę."""
+        try:
+            today = self.now().date()
+            return any(
+                loan_sim.awaiting_quote(self.conn, lo, today, summary.LOAN_RESET_DAYS)
+                for lo in loan.all_loans(self.conn)
+            )
+        except Exception:  # pętla podsumowań nie może umrzeć
+            log.exception("Błąd sprawdzania zmiany stopy kredytu")
+            return False
+
     async def summaries(self) -> None:
-        """Podsumowania o `summary.SEND_AT`; zaległe z dzisiaj zaraz po starcie."""
+        """Podsumowania o `summary.SEND_AT`; zaległe z dzisiaj zaraz po starcie. Gdy zmiana stopy
+        kredytu czeka na notowanie, dochodzą godzinne obiegi z samym notowaniem i pushami."""
+        morning: datetime | None = None  # pora następnego pełnego obiegu
         while True:
-            await self.watch_promo()
-            await self.watch_promo_velo()
-            await self.watch_wibor()
-            await self.watch_invest()
-            await self.watch_invest_why()
-            await self.send_due_summaries()
             now = self.now()
-            await asyncio.sleep(max(summary.next_send(now).timestamp() - now.timestamp(), 1))
+            full = morning is None or now >= morning
+            if full:
+                morning = summary.next_send(now)
+                await self.watch_promo()
+                await self.watch_promo_velo()
+            await self.watch_wibor()
+            if full:
+                await self.watch_invest()
+                await self.watch_invest_why()
+            await self.send_due_summaries()
+            if full:
+                await self.watch_rate_history()  # po pushach: pierwsze dociąganie trwa ok. 2 min
+            assert morning is not None
+            wait = morning.timestamp() - self.now().timestamp()
+            if self.awaiting_rate():
+                wait = min(wait, RATE_RETRY)
+            await asyncio.sleep(max(wait, 1))
 
     async def refresh_calendar(self) -> None:
         """Remote Calendar w HA pobiera ICS raz na dobę — po synchronizacji wcześniej."""

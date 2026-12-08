@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
 
-from budget import loan, loan_sim, savings
+from budget import ha_publisher, inbox, loan, loan_sim, savings, summary
 from budget.loan import Scenario
+from budget.snapshot import Snapshot
 
 from .test_categorize_engine import conn
-from .test_loan import make
+from .test_loan import bank, make, quotes
 
 __all__ = ["conn"]
 
@@ -147,3 +148,120 @@ def test_variants_step_scales_deltas(conn: sqlite3.Connection) -> None:
 
 def test_paid_off_loan_has_no_simulation(conn: sqlite3.Connection) -> None:
     assert loan_sim.simulate(lo_of(conn), Scenario(), date(2027, 6, 1), NO_SAVINGS) is None
+
+
+@pytest.mark.parametrize("variant", ["shorten", "lower"])
+@pytest.mark.parametrize("over", ["lump", "monthly"])
+def test_act365_overpayment_in_both_variants(
+    conn: sqlite3.Connection, variant: str, over: str
+) -> None:
+    lo = bank(conn)
+    amount = Decimal(20000 if over == "lump" else 3000)
+    scen = Scenario(variant=variant, **{over: amount})
+    sim = loan_sim.simulate(lo, scen, TODAY, NO_SAVINGS)
+    assert sim is not None and sim.interest_saved > 0
+    rows = sim.scen.rows
+    assert rows[-1].balance == 0
+    paid = sum(r.principal + r.extra for r in rows) + scen.lump
+    assert paid == loan_sim._start(lo, TODAY)[0]
+    assert all(r.level is not None and r.level % 1 == 0 for r in rows)  # pełne złote
+    if variant == "shorten":
+        assert sim.scen.payoff < sim.base.payoff
+        assert rows[0].level == sim.base.rows[0].level
+    else:
+        assert rows[-1].level < sim.base.rows[-1].level
+        # miesięczne nadpłaty mogą spłacić całość przed terminem także przy niższej racie
+        assert over == "monthly" or sim.scen.payoff == sim.base.payoff
+
+
+def polstr(conn: sqlite3.Connection, **kw: object) -> loan.Loan:
+    args: dict[str, object] = {"principal_date": "2026-01-20", "rate_reset_date": "2026-02-20"}
+    args.update(kw)
+    return bank(conn, **args)
+
+
+def test_polstr_new_installment_is_the_first_period_starting_at_reset(
+    conn: sqlite3.Connection,
+) -> None:
+    lo = polstr(conn)
+    quotes(conn, {"2026-04-20": "5.00000"}, "polstr1m")
+    fc = loan_sim.pending(conn, lo, date(2026, 4, 20))
+    assert fc is not None and fc.final and fc.reset == date(2026, 4, 20)
+    assert str(fc.rate) == "7.00" and fc.index == "POLSTR1M"
+    # na dzień przed zmianą: rata z 20.04 ma starą stopę, nowa dopiero z 20.05
+    quotes(conn, {"2026-04-17": "5.00000"}, "polstr1m")
+    fc = loan_sim.forecast(conn, lo, date(2026, 4, 19))
+    assert fc is not None and not fc.final and fc.reset == date(2026, 4, 20)
+    scen = Scenario(wibor_delta=Decimal(1), wibor_from=fc.reset)
+    new = loan.run(lo, lo.principal, lo.principal_date, lo.principal_date, scen)
+    april, may = (next(r for r in new if r.day == date(2026, m, 20)) for m in (4, 5))
+    assert april.payment == fc.current and may.payment == fc.installment != fc.current
+
+
+@pytest.mark.parametrize(
+    ("quote_days", "today", "final"),
+    [
+        (("2026-04-20",), date(2026, 4, 20), True),  # notowanie z dnia fixingu
+        (("2026-04-17",), date(2026, 4, 20), False),  # dzień fixingu trwa, notowanie starsze
+        (("2026-04-17",), date(2026, 4, 21), False),  # nie wiadomo: święto czy nieudany odczyt
+        (("2026-04-17", "2026-04-21"), date(2026, 4, 21), True),  # święto: bierzemy poprzednie
+        (("2026-04-14", "2026-04-21"), date(2026, 4, 21), False),  # starsze niż LOOKBACK
+    ],
+)
+def test_rate_is_final_only_with_quote_of_the_fixing_day(
+    conn: sqlite3.Connection, quote_days: tuple[str, ...], today: date, final: bool
+) -> None:
+    lo = polstr(conn)
+    quotes(conn, dict.fromkeys(quote_days, "5.00000"), "polstr1m")
+    assert (loan_sim.pending(conn, lo, today) is not None) is final
+    if not final:
+        fc = loan_sim.forecast(conn, lo, today)
+        assert fc is not None and not fc.final
+
+
+def test_polstr_future_first_reset_has_nothing_pending(conn: sqlite3.Connection) -> None:
+    lo = polstr(conn, principal_date="2026-01-05", rate_reset_date="2026-03-20")
+    quotes(conn, {"2026-02-20": "5.00000"}, "polstr1m")
+    today = date(2026, 2, 23)
+    assert loan_sim.reset_dates(lo, today) == (None, date(2026, 3, 20))
+    assert loan_sim.pending(conn, lo, today) is None
+    fc = loan_sim.forecast(conn, lo, today)
+    assert fc is not None and not fc.final and fc.reset == date(2026, 3, 20)
+    fc = loan_sim.forecast(conn, lo, date(2026, 1, 10))
+    assert fc is None  # brak notowań do tego dnia
+
+
+def test_polstr_loan_gets_bell_push_and_entity_from_its_own_quotes(
+    conn: sqlite3.Connection,
+) -> None:
+    polstr(conn)
+    quotes(conn, {"2026-04-20": "9.00"})  # WIBOR nie dotyczy tego kredytu
+    now = datetime(2026, 4, 21, 8)
+    ctx = inbox.Context(now, Snapshot(conn))
+    assert inbox.loan_reset(conn, ctx, inbox.BalanceMemo()) == []
+    quotes(conn, {"2026-04-20": "3.12345"}, "polstr1m")
+    (card,) = inbox.loan_reset(conn, ctx, inbox.BalanceMemo())
+    assert card.kind == "loan_reset" and "5,12345%" in card.title
+    assert card.detail.startswith("POLSTR 1M 3,12345% z 20.04")
+    (msg,) = summary.loan_reset_messages(conn, now.date())
+    assert "POLSTR 1M 3,12345%" in msg.text and "oprocentowanie 5,12345%" in msg.text
+    (ent,) = ha_publisher.loan_entities(conn, now.date())
+    assert ent.attributes["reference_index"] == "POLSTR1M"
+    assert ent.attributes["wibor"] == "3.12345"
+
+
+def test_overpay_gain_keeps_the_term_for_polstr(conn: sqlite3.Connection) -> None:
+    lo = polstr(conn)
+    today, lump = date(2026, 2, 1), Decimal(2000)
+    lower = loan_sim.simulate(lo, Scenario(lump=lump, variant="lower"), today, NO_SAVINGS)
+    assert lower is not None
+    assert loan_sim.overpay_gain(lo, lump, today) == lower.interest_saved
+
+
+@pytest.mark.parametrize(("quote_day", "final"), [("2026-03-04", True), ("2026-02-20", False)])
+def test_wibor_ignores_a_quote_much_older_than_the_fixing_day(
+    conn: sqlite3.Connection, quote_day: str, final: bool
+) -> None:
+    lo = loan.get(conn, make(conn, rate_reset_date="2026-03-09"))
+    quotes(conn, {quote_day: "5.00"})
+    assert (loan_sim.pending(conn, lo, date(2026, 4, 15)) is not None) is final

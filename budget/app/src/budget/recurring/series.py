@@ -61,6 +61,7 @@ class Series:
     group_key: str | None
     created_at: str
     decided_at: str | None
+    start_month: date | None = None  # pierwszy miesiąc z terminem; None = od zawsze
 
     @property
     def monthly(self) -> Decimal:
@@ -99,6 +100,7 @@ def _row(r: sqlite3.Row) -> Series:
         group_key=r["group_key"],
         created_at=r["created_at"],
         decided_at=r["decided_at"],
+        start_month=date.fromisoformat(r["start_month"]) if r["start_month"] else None,
     )
 
 
@@ -228,6 +230,35 @@ def parse_amount(value: str | None) -> Decimal | None:
         raise SeriesError(str(exc)) from exc
 
 
+def parse_anchor_day(value: str | None) -> int | None:
+    """Dzień terminu z formularza (1–31); puste = brak."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        day = int(text)
+    except ValueError:
+        day = 0
+    return _anchor_day(day)
+
+
+def _anchor_day(day: int | None) -> int | None:
+    if day is not None and not 1 <= day <= 31:
+        raise SeriesError("Dzień terminu to liczba od 1 do 31.")
+    return day
+
+
+def parse_start_month(value: str | None) -> date | None:
+    """Pierwszy miesiąc z terminem (`RRRR-MM` z formularza); puste = od zawsze."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(f"{text}-01")
+    except ValueError as exc:
+        raise SeriesError("Podaj miesiąc w formacie RRRR-MM.") from exc
+
+
 def insert(
     conn: sqlite3.Connection,
     *,
@@ -241,12 +272,13 @@ def insert(
     status: str,
     origin: str,
     key: str | None,
+    start_month: date | None = None,
 ) -> int:
     now = now_iso()
     cur = conn.execute(
         "INSERT INTO series (name, direction, cadence, matcher_json, expected_amount, tolerance, "
-        "anchor_day, status, origin, group_key, created_at, decided_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "anchor_day, status, origin, group_key, created_at, decided_at, start_month) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             name,
             direction,
@@ -254,12 +286,13 @@ def insert(
             conditions.to_json(),
             money.fmt(expected),
             money.fmt(tolerance),
-            anchor_day,
+            _anchor_day(anchor_day),
             status,
             origin,
             key,
             now,
             None if status == "proposed" else now,
+            start_month.replace(day=1).isoformat() if start_month else None,
         ),
     )
     return int(cur.lastrowid or 0)
@@ -275,17 +308,23 @@ def save(
     expected: Decimal | None,
     tolerance: Decimal | None,
     activate: bool = False,
+    anchor_day: str | None = None,
+    start_month: str | None = None,
 ) -> Series:
-    """Edycja serii; `activate` — potwierdzenie propozycji (status → aktywna)."""
+    """Edycja serii; `activate` — potwierdzenie propozycji (status → aktywna). `anchor_day` i
+    `start_month` to pola formularza: None = bez zmian, puste = wyczyść."""
     current = get(conn, series_id)
     if current.status == "rejected":
         raise SeriesError("Odrzucona propozycja nie może być edytowana.")
     name, amount, tol = validate(name, cadence, conditions, expected, tolerance)
+    anchor = current.anchor_day if anchor_day is None else parse_anchor_day(anchor_day)
+    start = current.start_month if start_month is None else parse_start_month(start_month)
     status = "active" if activate else current.status
     decided = now_iso() if activate else current.decided_at
     conn.execute(
         "UPDATE series SET name = ?, direction = ?, cadence = ?, matcher_json = ?, "
-        "expected_amount = ?, tolerance = ?, status = ?, decided_at = ? WHERE id = ?",
+        "expected_amount = ?, tolerance = ?, status = ?, decided_at = ?, anchor_day = ?, "
+        "start_month = ? WHERE id = ?",
         (
             name,
             conditions.direction,
@@ -295,6 +334,8 @@ def save(
             money.fmt(tol),
             status,
             decided,
+            anchor,
+            start.isoformat() if start else None,
             series_id,
         ),
     )

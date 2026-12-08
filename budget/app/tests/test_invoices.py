@@ -401,6 +401,16 @@ def test_migration_035_keeps_existing_invoices(conn: sqlite3.Connection) -> None
     conn.execute("DROP TABLE invoice_item")  # stan sprzed migracji 035
     for column in ("seller", "seller_nip", "currency", "needs_review", "kind", "corrects"):
         conn.execute(f"ALTER TABLE invoice DROP COLUMN {column}")
+    for column in (
+        "reference_index",
+        "reset_months",
+        "day_count",
+        "round_installment",
+        "first_payment_date",
+    ):  # i sprzed 038
+        conn.execute(f"ALTER TABLE loan DROP COLUMN {column}")
+    conn.execute("ALTER TABLE series DROP COLUMN start_month")  # i sprzed 039
+    conn.execute("DROP TABLE loan_reprice")  # i sprzed 040
     conn.execute("PRAGMA user_version = 34")
     assert db.migrate(conn) >= 35
     (row,) = _rows(conn)

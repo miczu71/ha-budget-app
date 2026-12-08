@@ -386,10 +386,11 @@ def _loan(c: Ctx) -> SourceResult:
             kind = "stawka banku" if fc.final else "prognoza"
             parts.append(
                 f"od {_date(fc.reset)} rata {pl(fc.installment, 'PLN')} "
-                f"({kind}, WIBOR 3M {fc.wibor}%)"
+                f"({kind}, {loan.INDEXES[fc.index]} {fc.wibor}%)"
             )
         res.facts.append(Fact(lo.name, " · ".join(parts), llm_label=f"[Kredyt {i}]"))
-    res.filters = ["Harmonogram jak na ekranie Kredyt: raty równe/malejące, odsetki 30/360"]
+    days = " lub ".join(sorted({loan.DAY_COUNTS[lo.day_count] for lo in loans}))
+    res.filters = [f"Harmonogram jak na ekranie Kredyt: raty równe/malejące, odsetki {days}"]
     return res
 
 

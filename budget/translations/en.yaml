@@ -41,6 +41,9 @@ configuration:
   forecast_buffer:
     name: Forecast buffer (PLN)
     description: Lowest free funds before payday below this amount are flagged in the "Do wypłaty" section of the overview. 0 = warn only below zero.
+  loan_rate_alert_pp:
+    name: Loan rate alert threshold (pp)
+    description: POLSTR 1M loan — notify when the index moves this many percentage points away from the loan rate within a period. Default 0.1; 0 = off. Requires the summary notify service.
   currency:
     name: Budget currency
   month_start_day:
