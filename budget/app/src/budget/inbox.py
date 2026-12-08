@@ -27,6 +27,7 @@ from budget import (
     invoices,
     ledger,
     loan,
+    loan_compare,
     loan_sim,
     money,
     notifications,
@@ -561,14 +562,16 @@ def loan_reset(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> lis
 
 def wibor_error(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
     """Odczyt notowań nie działa od kilku dni (M9 E4): prognoza raty jest nieaktualna. Tylko
-    wskaźniki, na których są kredyty."""
+    wskaźniki, na których są kredyty, i te czytane dla porównań odsetek."""
     out = []
-    for index in sorted({lo.reference_index for lo in loan.all_loans(conn)}):
+    loans = loan.all_loans(conn)
+    compared = loan_compare.fixing_days(conn, loans, ctx.today)
+    for index in sorted({lo.reference_index for lo in loans} | compared.keys()):
         err = wibor.error(conn, index)
         if err is None or (ctx.now - err[1]).days < wibor.ERROR_ALERT_DAYS:
             continue
         title = f"Nie mogę odczytać {loan.INDEXES[index]}"
-        detail = f"Od {err[1]:%d.%m}: {err[0]}. Prognoza raty kredytu korzysta ze starych notowań."
+        detail = f"Od {err[1]:%d.%m}: {err[0]}. Ekran Kredyt może liczyć ze starych notowań."
         out.append(Item("wibor_error", title, 1, "/loan", "warn", detail))
     return out
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import AsyncIterator
 from datetime import date, datetime
@@ -9,7 +10,7 @@ from datetime import date, datetime
 import httpx
 import pytest
 
-from budget import loan, wibor
+from budget import loan, money, wibor
 from budget.service import Service
 from budget.storage import db
 
@@ -30,6 +31,16 @@ NEW = {
     "last_payment_date": "2100-01-20",
     "payment_day": "20",
 }
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Zapis kredytu z porównaniem czyta notowania w tle — testy nie wychodzą do sieci."""
+
+    async def refresh(*args: object) -> None:
+        return None
+
+    monkeypatch.setattr(wibor, "refresh", refresh)
 
 
 @pytest.fixture
@@ -288,7 +299,9 @@ async def test_calc_schedule_lists_all_rates_after_changes(client: httpx.AsyncCl
     assert "Harmonogram rat po zmianach" in closed and "row-date" not in closed
     assert 'class="piggy-new" ontoggle' in closed and 'piggy-new" open' not in closed
     opened = (await client.get("/loan/1/calc?monthly=1000&schedule=1")).text
-    head = re.search(r"Harmonogram rat po zmianach \((\d+) rat, ostatnia (\d\d\.\d{4})\)", opened)
+    head = re.search(
+        r"Harmonogram rat po zmianach \((\d+) rat[ay]?, ostatnia (\d\d\.\d{4})\)", opened
+    )
     assert head is not None and head.group(2) != "01.2100"  # nadpłata skraca kredyt
     assert opened.count('class="row-date"') == int(head.group(1)) < 12
     assert "nadpłata" in opened and "saldo" in opened
@@ -296,6 +309,27 @@ async def test_calc_schedule_lists_all_rates_after_changes(client: httpx.AsyncCl
     assert no_change.count('class="row-date"') == 12 and "nadpłata" not in no_change
     assert "ostatnia 01.2100" in no_change
     assert "−" not in no_change  # bez nadpłaty rata taka sama jak w banku
+
+
+async def test_calc_schedule_marks_rate_difference_without_breaking_pairs(
+    client: httpx.AsyncClient,
+) -> None:
+    await client.post("/loan", data=NEW)
+    up = (await client.get("/loan/1/calc?schedule=1&wibor_delta=1")).text
+    assert '<span class="nowrap">rata +' in up and "rata −" not in up
+    low = (await client.get("/loan/1/calc?schedule=1&monthly=1000&variant=lower")).text
+    assert '<span class="nowrap">rata −' in low
+    assert '<span class="nowrap">nadpłata ' in low and '<span class="nowrap">saldo ' in low
+
+
+@pytest.mark.parametrize(("count", "word"), [(1, "rata"), (3, "raty"), (12, "rat")])
+async def test_calc_schedule_heading_declines_the_count(
+    client: httpx.AsyncClient, count: int, word: str
+) -> None:
+    last = {1: "2099-02-20", 3: "2099-04-20", 12: "2100-01-20"}[count]
+    await client.post("/loan", data={**NEW, "last_payment_date": last})
+    page = (await client.get("/loan/1/calc")).text
+    assert f"({count} {word}, ostatnia" in page
 
 
 async def test_form_saves_compare_loan_and_keeps_it_on_edit(
@@ -364,5 +398,146 @@ async def test_compare_before_first_installment_says_when_it_comes(
     monkeypatch.setattr(service, "now", lambda: now)
     _compare_setup(service, now)
     page = (await client.get("/loan")).text
-    assert "pierwsza rata 20.02.2026 jeszcze przed nami" in page
+    tiles = _tiles(page)
+    assert "0,00\xa0zł" in tiles and "pierwsza rata 20.02.2026" in tiles
     assert "Do dziś" in page and "cmp-forecast" in page
+
+
+def _tiles(page: str) -> str:
+    """Blok `stats` karty porównania."""
+    card = page.split('id="loan-compare-', 1)[1]
+    return card.split('<div class="stats">', 1)[1].split("<p", 1)[0]
+
+
+@pytest.mark.parametrize(("margin", "word"), [("3", "więcej o"), ("2", "tyle samo")])
+async def test_compare_tiles_say_more_or_the_same_with_exact_amounts(
+    client: httpx.AsyncClient,
+    service: Service,
+    monkeypatch: pytest.MonkeyPatch,
+    margin: str,
+    word: str,
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    old = old_loan(service.conn)
+    new = make(service.conn, name="Nowy", margin=margin, compare_loan_id=str(old))
+    history(service.conn, daily(date(2026, 1, 1), now.date()))
+    mine = loan.schedule(loan.get(service.conn, new))
+    base = loan.schedule(loan.get(service.conn, make(service.conn, name="Wzór")))
+    tiles = _tiles((await client.get("/loan")).text)
+    assert "Do dziś" in tiles and "Do końca" in tiles
+    assert "szacunek przy dzisiejszych stopach" in tiles
+    if margin == "2":
+        assert tiles.count(word) == 2
+        return
+    for count in (4, len(mine)):  # raty do dziś i wszystkie
+        diff = sum(i.interest for i in mine[:count]) - sum(i.interest for i in base[:count])
+        assert f"{word} {money.pl(diff, 'PLN')}" in tiles
+
+
+async def test_compare_card_states_start_quote_and_warnings(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    _compare_setup(service, now)
+    page = (await client.get("/loan")).text
+    assert f"Od kapitału {money.pl(100000, 'PLN')} na dzień 21.01.2026" in page
+    assert "WIBOR 3M z 15.06.2026" in page
+    assert "Brakuje" not in page and "wstępna" not in page and "stawkę wpisaną" not in page
+    history(service.conn, daily(date(2026, 4, 1), now.date()))
+    assert "stawkę wpisaną w starym kredycie" in (await client.get("/loan")).text
+
+
+@pytest.mark.parametrize(
+    ("first", "text"), [("2026-03-20", "Brakuje 1 raty"), ("2026-04-20", "Brakuje 2 rat ")]
+)
+async def test_compare_card_reports_missing_installments(
+    client: httpx.AsyncClient,
+    service: Service,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+    text: str,
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    _compare_setup(service, now)
+    make(service.conn, loan_id=2, name="Nowy", margin="1", first_payment_date=first)
+    assert text in (await client.get("/loan")).text
+
+
+async def test_compare_card_says_when_a_reprice_is_waiting(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    old = old_loan(service.conn)
+    make(
+        service.conn,
+        reference_index="POLSTR1M",
+        rate_reset_date="2026-02-20",
+        compare_loan_id=str(old),
+    )
+    history(service.conn, daily(date(2026, 1, 1), now.date()))
+    page = (await client.get("/loan")).text
+    assert "Kwota do dziś jest wstępna: czeka przeliczenie oprocentowania." in page
+
+
+async def test_compare_card_shows_no_amount_after_manual_correction(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    _compare_setup(service, now)
+    make(service.conn, loan_id=2, name="Nowy", margin="1", principal="50000")
+    card = (await client.get("/loan")).text.split('id="loan-compare-', 1)[1].split("</section>")[0]
+    assert "Kapitał kredytu zmieniono ręcznie" in card
+    assert "zł" not in card.replace("(np. po nadpłacie)", "") and "cmp-svg" not in card
+
+
+async def test_watch_puts_compare_days_last_and_reads_the_old_index(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: dict[str, list[date]] = {}
+
+    async def refresh(conn: object, now: object, index: str, wanted: list[date]) -> None:
+        asked[index] = wanted
+
+    monkeypatch.setattr(wibor, "refresh", refresh)
+    monkeypatch.setattr(service, "now", lambda: datetime(2026, 6, 15, 7))
+    old = old_loan(service.conn)
+    make(service.conn, reference_index="POLSTR1M", compare_loan_id=str(old))
+    await service.watch_wibor()
+    assert asked["WIBOR3M"] == [date(2026, 4, 15)]
+    make(service.conn, name="Drugi", rate_reset_date="2026-03-10")
+    await service.watch_wibor()
+    assert asked["WIBOR3M"][-1] == date(2026, 4, 15) and len(asked["WIBOR3M"]) > 1
+
+
+async def test_saving_a_compared_loan_reads_quotes_in_the_background(
+    client: httpx.AsyncClient,
+    service: Service,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    started: list[bool] = []
+    release = asyncio.Event()
+
+    async def watch() -> None:
+        started.append(True)
+        await release.wait()  # sieć wisi, a zapis i tak odpowiada
+        raise RuntimeError("brak sieci")
+
+    monkeypatch.setattr(service, "watch_wibor", watch)
+    await client.post("/loan", data={**NEW, "name": "Stary"})
+    await client.post("/loan/1/archive")
+    await client.post("/loan", data=NEW)
+    await asyncio.sleep(0)
+    assert started == []  # bez porównania nie ma po co
+    resp = await client.post("/loan/2", data={**NEW, "compare_loan_id": "1"})
+    assert resp.status_code == 303
+    await asyncio.sleep(0)
+    assert started == [True]
+    release.set()
+    await asyncio.sleep(0.01)
+    assert "brak sieci" in caplog.text

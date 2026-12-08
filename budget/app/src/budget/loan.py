@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import calendar
 import math
+import re
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -61,6 +62,10 @@ class Loan:
     round_installment: str = "0.01"  # klucz `ROUNDINGS`
     first_payment_date: date | None = None  # None = najbliższy dzień raty po `principal_date`
     compare_loan_id: int | None = None  # poprzedni kredyt do porównania odsetek
+    # punkt startu porównania (kapitał, jego dzień, pierwsza rata), stały od włączenia
+    compare_principal: Decimal | None = None
+    compare_principal_date: date | None = None
+    compare_first_payment_date: date | None = None
 
     @property
     def rate(self) -> Decimal:
@@ -140,6 +145,15 @@ def _row(r: sqlite3.Row) -> Loan:
             date.fromisoformat(r["first_payment_date"]) if r["first_payment_date"] else None
         ),
         compare_loan_id=r["compare_loan_id"],
+        compare_principal=Decimal(r["compare_principal"]) if r["compare_principal"] else None,
+        compare_principal_date=(
+            date.fromisoformat(r["compare_principal_date"]) if r["compare_principal_date"] else None
+        ),
+        compare_first_payment_date=(
+            date.fromisoformat(r["compare_first_payment_date"])
+            if r["compare_first_payment_date"]
+            else None
+        ),
     )
 
 
@@ -277,16 +291,35 @@ def save(
     if index == "POLSTR1M" and reset and reset.day != day:
         raise LoanError("Data zmiany oprocentowania POLSTR 1M musi wypadać w dniu raty.")
     months_default, days_default, round_default = CONVENTIONS[index]
+    previous = None if loan_id is None else get(conn, loan_id)
     compare = None
     if compare_loan_id is None:
-        if loan_id is not None:
-            compare = get(conn, loan_id).compare_loan_id
+        if previous:
+            compare = previous.compare_loan_id
     elif compare_loan_id:
-        if not compare_loan_id.isdigit():
-            raise LoanError("Wybierz kredyt do porównania z listy.")
-        compare = get(conn, int(compare_loan_id)).id
-        if compare == loan_id:
+        # `isdigit` przepuszcza np. „²”, a liczba o 19 i więcej cyfrach może przekroczyć zakres SQLite
+        compare = int(compare_loan_id) if re.fullmatch("[0-9]{1,18}", compare_loan_id) else None
+        if compare is not None and compare == loan_id:
             raise LoanError("Nie można porównać kredytu z samym sobą.")
+        if compare not in {lo.id for lo in archived_loans(conn)}:
+            raise LoanError("Wybierz kredyt do porównania z listy.")
+    origin: tuple[Decimal | None, date | None, date | None] = (None, None, None)
+    if compare is not None:
+        if previous and previous.compare_loan_id == compare:
+            origin = (
+                previous.compare_principal,
+                previous.compare_principal_date,
+                previous.compare_first_payment_date,
+            )
+        elif loan_id is not None and (trail := reprices(conn, loan_id)):
+            first_trail = trail[0]
+            origin = (
+                first_trail.old_principal,
+                first_trail.old_principal_date,
+                first_trail.old_first_payment_date,
+            )
+        else:
+            origin = (capital, start, first)
     values = (
         clean,
         str(capital),
@@ -306,6 +339,9 @@ def save(
         _choice(round_installment, round_default, ROUNDINGS, "zaokrąglenie raty"),
         first.isoformat() if first else None,
         compare,
+        str(origin[0]) if origin[0] is not None else None,
+        origin[1].isoformat() if origin[1] else None,
+        origin[2].isoformat() if origin[2] else None,
     )
     try:
         if loan_id is None:
@@ -313,16 +349,17 @@ def save(
                 "INSERT INTO loan (name, principal, principal_date, reference_rate, margin,"
                 " installment_kind, last_payment_date, payment_day, installment,"
                 " rate_reset_date, reference_index, reset_months, day_count, round_installment,"
-                " first_payment_date, compare_loan_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " first_payment_date, compare_loan_id, compare_principal,"
+                " compare_principal_date, compare_first_payment_date, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, now_iso()),
             ).lastrowid  # type: ignore[return-value]
-        get(conn, loan_id)
         conn.execute(
             "UPDATE loan SET name = ?, principal = ?, principal_date = ?, reference_rate = ?,"
             " margin = ?, installment_kind = ?, last_payment_date = ?, payment_day = ?,"
             " installment = ?, rate_reset_date = ?, reference_index = ?, reset_months = ?,"
-            " day_count = ?, round_installment = ?, first_payment_date = ?, compare_loan_id = ?"
+            " day_count = ?, round_installment = ?, first_payment_date = ?, compare_loan_id = ?,"
+            " compare_principal = ?, compare_principal_date = ?, compare_first_payment_date = ?"
             " WHERE id = ?",
             (*values, loan_id),
         )

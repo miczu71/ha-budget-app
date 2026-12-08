@@ -576,7 +576,7 @@ class CompareChart:
     x_labels: list[tuple[float, str, str]]  # x, napis, `text-anchor`
     width: int = FC_WIDTH
     height: int = FC_HEIGHT
-    plot_left: float = LEFT
+    plot_left: float = RATE_LEFT
     plot_right: float = FC_WIDTH - RIGHT
     baseline: float = FC_HEIGHT - BOTTOM
 
@@ -588,7 +588,7 @@ def compare_chart(rows: Sequence[Row]) -> CompareChart | None:
         return None
     start, end = rows[0].day, rows[-1].day
     span = max((end - start).days, 1)
-    plot_w = FC_WIDTH - RIGHT - LEFT
+    plot_w = FC_WIDTH - RIGHT - RATE_LEFT
     plot_h = FC_HEIGHT - TOP - BOTTOM
     series = (
         (CMP_LABELS[0], RATE_COLORS[0], [(r.day, r.total_new) for r in rows]),
@@ -596,10 +596,10 @@ def compare_chart(rows: Sequence[Row]) -> CompareChart | None:
     )
     values = [float(v) for _, _, line in series for _, v in line]
     low, high = min(0.0, min(values)), max(values)
-    top = high + max(high - low, 1.0) * 0.08  # zapas nad najwyższą wartością
+    top = nice_ceiling(high)
 
     def x_at(d: date) -> float:
-        return LEFT + (d - start).days / span * plot_w
+        return RATE_LEFT + (d - start).days / span * plot_w
 
     def y_at(value: float) -> float:
         return TOP + (top - value) / (top - low) * plot_h
@@ -623,13 +623,13 @@ def compare_chart(rows: Sequence[Row]) -> CompareChart | None:
                 last_value,
             )
         )
+    x_labels = [(x_at(start), f"{start:%d.%m.%y}", "start")]
+    if end != start:
+        x_labels.append((x_at(end), f"{end:%d.%m.%y}", "end"))
     return CompareChart(
         lines=lines,
-        ticks=[Tick(_compact(v), y_at(v)) for v in sorted({low, high})],
-        x_labels=[
-            (x_at(start), f"{start:%d.%m.%y}", "start"),
-            (x_at(end), f"{end:%d.%m.%y}", "end"),
-        ],
+        ticks=[Tick(_compact(v), y_at(v)) for v in (low, top)],
+        x_labels=x_labels,
     )
 
 

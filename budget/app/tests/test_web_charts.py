@@ -9,6 +9,7 @@ import pytest
 
 from budget import flow
 from budget.categorize.taxonomy import Category
+from budget.loan_compare import Row
 from budget.spending import MainLine, MonthTotals
 from budget.web import charts
 
@@ -297,3 +298,24 @@ def test_donut_drill_only_for_categories() -> None:
         "other": "",
         "unc": "",
     }
+
+
+def _cmp_row(day: date, new: str, base: str, forecast: bool = True) -> Row:
+    return Row(day, Decimal(new), Decimal(base), Decimal(new), Decimal(base), forecast)
+
+
+def test_compare_chart_has_room_for_labels_and_a_nice_top() -> None:
+    chart = charts.compare_chart(
+        [_cmp_row(date(2026, 2, 20), "900", "1000"), _cmp_row(date(2026, 3, 20), "1800", "2100")]
+    )
+    assert chart is not None
+    assert chart.plot_left == charts.RATE_LEFT
+    assert [t.label for t in chart.ticks] == ["0", "2.5k"]
+    assert [text for _, text, _ in chart.x_labels] == ["20.02.26", "20.03.26"]
+    assert chart.x_labels[0][0] == charts.RATE_LEFT
+
+
+def test_compare_chart_with_one_row_has_one_x_label() -> None:
+    chart = charts.compare_chart([_cmp_row(date(2026, 2, 20), "900", "1000")])
+    assert chart is not None
+    assert [text for _, text, _ in chart.x_labels] == ["20.02.26"]

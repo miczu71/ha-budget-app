@@ -106,6 +106,8 @@ def router(panel: Panel) -> APIRouter:
         except (loan.LoanError, S.SeriesError) as exc:
             back = f"/loan?edit={loan_id}" if loan_id else "/loan"
             return panel.redirect(request, back, str(exc), "error")
+        if loan.get(conn, saved_id).compare_loan_id is not None:
+            panel.service.watch_wibor_soon()
         return panel.redirect(request, "/loan", "Zapisano kredyt.")
 
     @r.post("/loan")

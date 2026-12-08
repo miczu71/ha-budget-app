@@ -12,7 +12,7 @@ import httpx
 import pytest
 import respx
 
-from budget import inbox, wibor
+from budget import inbox, loan, wibor
 from budget.snapshot import Snapshot
 from budget.storage import db
 
@@ -123,6 +123,17 @@ def test_error_card_only_for_indexes_of_active_loans(conn: sqlite3.Connection) -
     assert titles() == ["Nie mogę odczytać POLSTR 1M"]
     make(conn, name="B")
     assert titles() == ["Nie mogę odczytać POLSTR 1M", "Nie mogę odczytać WIBOR 3M"]
+
+
+def test_error_card_also_for_the_index_of_the_compared_loan(conn: sqlite3.Connection) -> None:
+    db.kv_set(conn, "wibor", {"error": "WibError: układ", "error_since": "2026-10-01T07:00:00"})
+    old = make(conn, name="Stary", rate_reset_date="2026-01-20")
+    loan.archive(conn, old)
+    make(conn, reference_index="POLSTR1M", compare_loan_id=str(old))
+    ctx = inbox.Context(datetime(2026, 10, 12, 7), Snapshot(conn))
+    (card,) = inbox.wibor_error(conn, ctx, inbox.BalanceMemo())
+    assert card.title == "Nie mogę odczytać WIBOR 3M"
+    assert "starych notowań" in card.detail and "Prognoza raty" not in card.detail
 
 
 def test_parse_polstr_takes_1m_row_of_the_polstr_table() -> None:

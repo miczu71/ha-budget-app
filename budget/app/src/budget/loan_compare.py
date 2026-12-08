@@ -13,9 +13,13 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 
-from budget import loan, money, rate_history, wibor
+from budget import loan, loan_sim, money, rate_history, wibor
 
 ZERO = money.ZERO
+MANUAL_CHANGE = (
+    "Kapitał kredytu zmieniono ręcznie (np. po nadpłacie), więc porównanie zawyżałoby"
+    " albo gubiło różnicę."
+)
 
 
 @dataclass(frozen=True)
@@ -34,8 +38,14 @@ class Comparison:
     saved_to_date: Decimal = ZERO  # odsetki bazy − faktyczne, raty do dziś
     saved_total: Decimal = ZERO  # to samo do końca kredytu
     problem: str | None = None  # dlaczego nie da się policzyć
-    missing: int = 0  # raty bazy do dziś bez raty faktycznej
+    missing: int = 0  # dziury: raty bazy do dziś bez raty faktycznej, przed ostatnią faktyczną
     old_name: str = ""
+    start_principal: Decimal = ZERO  # od czego liczy porównanie
+    start_date: date | None = None
+    fallback_rate: bool = False  # brak notowania na starcie: stawka wpisana w starym kredycie
+    provisional: bool = False  # raty do dziś czekają na przeliczenie oprocentowania
+    quote_day: date | None = None  # ostatnie użyte notowanie
+    quote_label: str = ""
 
 
 class _NoQuote(Exception):
@@ -52,6 +62,8 @@ class _OldRate(loan.Scenario):
     quotes: dict[date, Decimal]
     now: date
     since: date  # start porównywanego kredytu
+    used: set[date] = field(default_factory=set)  # dni użytych notowań
+    fallbacks: set[date] = field(default_factory=set)  # zmiany policzone stawką starego kredytu
 
     def rate(self, lo: loan.Loan, day: date, today: date) -> Decimal:
         reset = loan.resets(self.anchor, day, self.old.reset_months)[0]
@@ -60,21 +72,25 @@ class _OldRate(loan.Scenario):
         quoted = max((d for d in self.quotes if future or d <= fixing), default=None)
         if quoted is None or (not future and (fixing - quoted).days > wibor.LOOKBACK):
             if reset <= self.since:
+                self.fallbacks.add(reset)
                 return self.old.rate
             raise _NoQuote(
                 f"Brak notowania {loan.INDEXES[self.old.reference_index]} z {fixing:%d.%m.%Y}"
                 f" (zmiana oprocentowania {reset:%d.%m.%Y})."
             )
+        self.used.add(quoted)
         return self.quotes[quoted] + self.old.margin
 
 
-def _origin(conn: sqlite3.Connection, lo: loan.Loan) -> tuple[Decimal, date, date | None]:
-    """Kapitał, data i pierwsza rata z początku kredytu: przeliczenia je przesuwają, więc po
-    pierwszym przeliczeniu są w jego śladzie."""
-    trail = loan.reprices(conn, lo.id)
-    if trail:
-        return trail[0].old_principal, trail[0].old_principal_date, trail[0].old_first_payment_date
-    return lo.principal, lo.principal_date, lo.first_payment_date
+def _chain_holds(conn: sqlite3.Connection, lo: loan.Loan) -> bool:
+    """Czy kapitał kredytu wynika z punktu startu i samych przeliczeń. Dozwolony jest każdy stan
+    z tego łańcucha, więc ręczne cofnięcie przeliczenia też."""
+    allowed = {(lo.compare_principal, lo.compare_principal_date)}
+    for r in loan.reprices(conn, lo.id):
+        if (r.old_principal, r.old_principal_date) not in allowed:
+            return False
+        allowed.add((r.principal, r.reset))
+    return (lo.principal, lo.principal_date) in allowed
 
 
 def fixing_days(
@@ -89,7 +105,8 @@ def fixing_days(
         old = loan.get(conn, lo.compare_loan_id)
         if old.rate_reset_date is None:
             continue
-        reset = _origin(conn, lo)[1]
+        reset = lo.compare_principal_date
+        assert reset is not None  # `loan.save` ustawia go razem z `compare_loan_id`
         while True:
             reset = loan.resets(old.rate_reset_date, reset, old.reset_months)[1]
             fixing = wibor.fixing_day(reset, old.reference_index)
@@ -109,12 +126,15 @@ def compare(conn: sqlite3.Connection, lo: loan.Loan, today: date) -> Comparison 
             problem=f"Kredyt „{old.name}” nie ma daty zmiany oprocentowania — uzupełnij ją.",
             old_name=old.name,
         )
-    start, since, first = _origin(conn, lo)
+    if not _chain_holds(conn, lo):
+        return Comparison(problem=MANUAL_CHANGE, old_name=old.name)
+    start, since = lo.compare_principal, lo.compare_principal_date
+    assert start is not None and since is not None
     base = replace(
         lo,
         principal=start,
         principal_date=since,
-        first_payment_date=first,
+        first_payment_date=lo.compare_first_payment_date,
         reference_index=old.reference_index,
         margin=old.margin,
         day_count=old.day_count,
@@ -131,23 +151,39 @@ def compare(conn: sqlite3.Connection, lo: loan.Loan, today: date) -> Comparison 
         since=since,
     )
     try:
-        basis = loan.run(base, start, since, since, scen)
+        basis = {i.day: i for i in loan.run(base, start, since, since, scen)}
     except _NoQuote as exc:
         return Comparison(problem=str(exc), old_name=old.name)
     actual = {i.day: i for i in loan.history(conn, lo) + loan.schedule(lo)}
+    last_actual, last_base = max(actual, default=date.min), max(basis, default=date.min)
     rows: list[Row] = []
     total_new = total_base = saved_to_date = ZERO
     missing = 0
-    for i in basis:
-        paid = actual.get(i.day)
-        if paid is None:
-            missing += i.day <= today
+    for day in sorted(actual.keys() | basis.keys()):
+        paid, planned = actual.get(day), basis.get(day)
+        # bez pary przed końcem tej strony to dziura; po końcu — spłacone, odsetki 0
+        if paid is None and day < last_actual:
+            missing += day <= today
             continue
-        total_new += paid.interest
-        total_base += i.interest
-        if i.day <= today:
-            saved_to_date += i.interest - paid.interest
-        rows.append(Row(i.day, paid.interest, i.interest, total_new, total_base, i.day > today))
+        if planned is None and day < last_base:
+            continue
+        interest_new = paid.interest if paid else ZERO
+        interest_base = planned.interest if planned else ZERO
+        total_new += interest_new
+        total_base += interest_base
+        if day <= today:
+            saved_to_date += interest_base - interest_new
+        rows.append(Row(day, interest_new, interest_base, total_new, total_base, day > today))
     return Comparison(
-        rows, saved_to_date, total_base - total_new, missing=missing, old_name=old.name
+        rows,
+        saved_to_date,
+        total_base - total_new,
+        missing=missing,
+        old_name=old.name,
+        start_principal=start,
+        start_date=since,
+        fallback_rate=bool(scen.fallbacks),
+        provisional=loan_sim.unapplied_reset(conn, lo, today),
+        quote_day=max(scen.used, default=None),
+        quote_label=loan.INDEXES[old.reference_index],
     )

@@ -10,15 +10,19 @@
   <p class="warn-text">{{ cmp.problem }}</p>
   {% else %}
   <p class="small muted">Ten sam kapitał i dni rat co w tym kredycie; stopa i liczenie dni jak w starym kredycie. Porównujemy tylko odsetki.</p>
+  <p class="small muted">Od kapitału {{ cmp.start_principal | money("PLN") }} na dzień {{ cmp.start_date.strftime('%d.%m.%Y') }}.</p>
   <div class="stats">
     <div class="stat"><span class="stat-label">Do dziś</span>
       {% if past %}<span class="stat-value">{{ diff_words(cmp.saved_to_date) }}</span><span class="small muted">odsetki tego kredytu wobec starego</span>
-      {% elif cmp.rows %}<span class="stat-value">pierwsza rata {{ cmp.rows[0].day.strftime('%d.%m.%Y') }} jeszcze przed nami</span>
+      {% elif cmp.rows and not cmp.missing %}<span class="stat-value">{{ cmp.saved_to_date | money("PLN") }}</span><span class="small muted">pierwsza rata {{ cmp.rows[0].day.strftime('%d.%m.%Y') }}</span>
       {% else %}<span class="stat-value">—</span><span class="small muted">brak rat do porównania</span>{% endif %}
     </div>
-    <div class="stat"><span class="stat-label">Do końca (szacunek przy dzisiejszych stopach)</span><span class="stat-value">{{ diff_words(cmp.saved_total) }}</span><span class="small muted">odsetki tego kredytu wobec starego</span></div>
+    <div class="stat"><span class="stat-label">Do końca</span><span class="stat-value">{{ diff_words(cmp.saved_total) }}</span><span class="small muted">szacunek przy dzisiejszych stopach</span></div>
   </div>
-  {% if cmp.missing %}<p class="small warn-text">Brakuje {{ cmp.missing }} {{ cmp.missing | plural("ratę", "raty", "rat") }} z harmonogramu w porównaniu (np. po ręcznej edycji kredytu), więc sumy mogą być niepełne.</p>{% endif %}
+  {% if cmp.quote_day %}<p class="small muted">Ostatnie notowanie użyte w prognozie: {{ cmp.quote_label }} z {{ cmp.quote_day.strftime('%d.%m.%Y') }}.</p>{% endif %}
+  {% if cmp.provisional %}<p class="small warn-text">Kwota do dziś jest wstępna: czeka przeliczenie oprocentowania.</p>{% endif %}
+  {% if cmp.fallback_rate %}<p class="small warn-text">Brak notowania dla zmiany obowiązującej w dniu startu, więc przyjęto stawkę wpisaną w starym kredycie.</p>{% endif %}
+  {% if cmp.missing %}<p class="small warn-text">Brakuje {{ cmp.missing }} {{ cmp.missing | plural("raty", "rat", "rat") }} z harmonogramu w porównaniu (np. po ręcznej edycji kredytu), więc sumy mogą być niepełne.</p>{% endif %}
   {% if chart %}
   <p class="bars-legend small">{% for l in chart.lines %}<span><i class="dot {{ l.color }}"></i>{{ l.label }} <strong>{{ l.last | money("PLN") }}</strong></span>{% endfor %}</p>
   <svg class="bars cmp-svg" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Odsetki narastająco od {{ chart.x_labels[0][1] }} do {{ chart.x_labels[-1][1] }}: {% for l in chart.lines %}{{ l.label }} {{ l.last | money("PLN") }}{{ "; " if not loop.last }}{% endfor %}. Linia przerywana to prognoza przy dzisiejszych stopach.">

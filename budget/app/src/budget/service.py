@@ -108,6 +108,7 @@ class Service:
         self.push_lock = asyncio.Lock()
         self._ai_task: asyncio.Task[None] | None = None
         self._refresh_task: asyncio.Task[None] | None = None
+        self._wibor_task: asyncio.Task[None] | None = None
         self.balance_memo = inbox.BalanceMemo()
         self.forecast_memo = forecast_mod.ForecastMemo()
         self.year_memo = year.Memo()
@@ -472,19 +473,33 @@ class Service:
         today = self.now().date()
         compared = loan_compare.fixing_days(self.conn, loans, today)
         for index in sorted({lo.reference_index for lo in loans} | compared.keys()):
-            wanted = compared.get(index, []) + [
+            wanted = [
                 wibor.fixing_day(d, index)
                 for lo in loans
                 if lo.reference_index == index and lo.rate_reset_date
                 for d in (*loan_sim.reset_dates(lo, today), *loan_sim.due_resets(lo, today))
                 if d
             ]
+            # dni porównań na końcu: `wibor.refresh` przerywa na pierwszym błędzie
+            wanted += compared.get(index, [])
             await wibor.refresh(self.conn, self.now(), index, list(dict.fromkeys(wanted)))
         try:
             if loan_sim.reprice(self.conn, today):
                 self.refresh_soon()
         except Exception:  # pętla podsumowań nie może umrzeć
             log.exception("Przeliczenie kredytu nieudane")
+
+    def watch_wibor_soon(self) -> None:
+        """Notowania w tle po zapisie kredytu z porównaniem — zapis nie czeka na sieć."""
+        if self._wibor_task and not self._wibor_task.done():
+            return
+        self._wibor_task = asyncio.create_task(self._watch_wibor_quietly())
+
+    async def _watch_wibor_quietly(self) -> None:
+        try:
+            await self.watch_wibor()
+        except Exception:  # odczyt w tle nie może zatrzymać add-onu
+            log.exception("Odczyt notowań po zapisie kredytu nieudany")
 
     async def watch_rate_history(self) -> None:
         """Historia stóp do wykresu na ekranie Kredyt (M41 E5) — tylko gdy jest kredyt."""

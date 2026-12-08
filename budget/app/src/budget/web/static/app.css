@@ -802,6 +802,7 @@ a.row:hover .row-title { text-decoration: underline; }
 .row-title { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .row-title > .badge { align-self: flex-start; }
 .row-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
 .bar-rows .row { grid-template-columns: 1fr auto; row-gap: 6px; }  /* wiersz z paskiem pod spodem (M21 E4, M10 E1) */
 .loan-rows .row { grid-template-columns: 4.6em 1fr auto; }  /* harmonogram kredytu: data z rokiem (M9 E1) */
 .bar-rows .flex-bar { grid-column: 1 / -1; height: 8px; margin: 0; }

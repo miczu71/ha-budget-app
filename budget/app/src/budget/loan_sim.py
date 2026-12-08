@@ -202,6 +202,24 @@ def due_resets(lo: Loan, today: date) -> list[date]:
     return out
 
 
+def unapplied_reset(conn: sqlite3.Connection, lo: Loan, today: date) -> bool:
+    """Czy któraś rata do `today` powinna już mieć nową stopę, a kredyt jeszcze jej nie ma."""
+    paid = max((r.day for r in loan.schedule(lo) if r.day <= today), default=None)
+    if paid is None:
+        return False
+    if not lo.auto_reprice:
+        late = pending(conn, lo, today)
+        return late is not None and late.reset <= paid
+    done = {r.reset for r in loan.reprices(conn, lo.id)}  # cofnięte ręcznie nie wraca
+    for reset in due_resets(lo, today):
+        # POLSTR 1M: rata płacona w dniu zmiany ma jeszcze starą stopę
+        if reset < paid and reset not in done:
+            quote = _fixed(conn, lo.reference_index, reset, today)
+            if quote is None or quote[1] != lo.reference_rate:
+                return True
+    return False
+
+
 def next_reprice(lo: Loan, today: date) -> date | None:
     """Najbliższy dzień zmiany, po którym add-on przeliczy kredyt (dziś włącznie); None: kredyt
     nie jest przeliczany albo nie ma już po nim rat."""

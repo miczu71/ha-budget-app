@@ -21,7 +21,7 @@
 <p class="small muted">Stan na {{ sim.horizon_end.isoformat() | pldate }}{% if months is none %} (koniec kredytu){% endif %}: kapitał kredytu minus saldo konta to {{ (-sim.wealth_overpay) | money("PLN") }} przy nadpłacie i {{ (-sim.wealth_save) | money("PLN") }} przy oszczędzaniu (mniej = lepiej). W obu wariantach co miesiąc wydajesz tyle samo; co kredyt zabiera mniej, ląduje na koncie.{% if sim.savings_gross == 0 %} Konto bez stopy liczy się jako 0%, wpisz stopę oszczędności.{% endif %}</p>
 {% endif %}
 <details class="piggy-new"{{ lazy_details(form_id, "schedule", schedule_open) }}>
-  <summary>Harmonogram rat po zmianach ({{ sim.scen.rows | length }} rat{{ ', ostatnia ' ~ sim.scen.payoff.strftime('%m.%Y') if sim.scen.payoff }})</summary>
+  <summary>Harmonogram rat po zmianach ({{ sim.scen.rows | length }} {{ sim.scen.rows | length | plural("rata", "raty", "rat") }}{{ ', ostatnia ' ~ sim.scen.payoff.strftime('%m.%Y') if sim.scen.payoff }})</summary>
   {% if schedule_open %}<ul class="rows loan-rows">{% for i in sim.scen.rows %}
     {{ inst_row(i, bank.get(i.day), true) }}{% endfor %}</ul>{% endif %}
 </details>
