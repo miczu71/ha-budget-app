@@ -289,10 +289,10 @@ td.date { white-space: nowrap; }
 /* telefon: transakcje jako karty zamiast tabeli */
 @media (max-width: 640px) {
   main { padding: 16px 12px 20px; }
-  .top { padding: 6px 4px; gap: 2px; }
+  .top { padding: 6px 4px; gap: 0; }
   .top nav { gap: 0; }
   .top nav a, .top nav summary { font-size: 14px; padding-left: 4px; padding-right: 4px; }
-  .top .more > summary, .top .bell { width: 32px; flex: none; }
+  .top .more > summary, .top .bell { width: 28px; flex: none; }
   .card { padding: 16px; border-radius: 20px; }
   .more-panel, .top .grp-panel { position: fixed; left: 12px; right: 12px; top: 60px; min-width: 0; }
   table.tx thead { display: none; }

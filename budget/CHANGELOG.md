@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.85.0
+
+**Kredyt na POLSTR 1M i nawigacja w grupach.**
+- Kredyt: do wyboru WIBOR 3M albo POLSTR 1M, liczenie dni 30E/360 albo rzeczywiste/365 i rata zaokrąglana do grosza
+  albo w górę do złotówki. Istniejące kredyty liczą się jak dotąd.
+- Kredyt POLSTR 1M przelicza się sam po zmianie stopy. Push w dniu raty i przy dużej zmianie wskaźnika (nowa opcja
+  `loan_rate_alert_pp`, domyślnie 0,10 p.p., 0 wyłącza); oba wymagają `summary_notify_service`.
+- Wykres historii POLSTR 1M i WIBOR 3M na ekranie Kredyt.
+- Cykliczne: „Dzień terminu” i „Terminy od miesiąca”; seria powiązana z kredytem bierze kwotę z harmonogramu.
+  Transakcje zakończonych serii nie wracają do median kosztów stałych.
+- „Promocje w toku”: wpływ w miesiącu, nagroda z terminem, kroki z terminem.
+- Nawigacja u góry: domek, Transakcje i grupy Budżet, Majątek, Analizy. Własne ukrycia zakładek zostają, kolejność
+  wraca do domyślnej.
+- Alert dużego wydatku pomija kategorie poza budżetem.
+
 ## 0.84.0
 
 **Gwarancje i zwroty.** Nowe zakładki „Gwarancje” i „Zwroty” na ekranie Faktury.
