@@ -19,7 +19,7 @@
     </div>
     <div class="stat"><span class="stat-label">Do końca</span><span class="stat-value">{{ diff_words(cmp.saved_total) }}</span><span class="small muted">szacunek przy dzisiejszych stopach</span></div>
   </div>
-  {% if cmp.quote_day %}<p class="small muted">Ostatnie notowanie użyte w prognozie: {{ cmp.quote_label }} z {{ cmp.quote_day.strftime('%d.%m.%Y') }}.</p>{% endif %}
+  {% if cmp.quote_day %}<p class="small muted">Ostatnie użyte notowanie: {{ cmp.quote_label }} z {{ cmp.quote_day.strftime('%d.%m.%Y') }}.</p>{% endif %}
   {% if cmp.provisional %}<p class="small warn-text">Kwota do dziś jest wstępna: czeka przeliczenie oprocentowania.</p>{% endif %}
   {% if cmp.fallback_rate %}<p class="small warn-text">Brak notowania dla zmiany obowiązującej w dniu startu, więc przyjęto stawkę wpisaną w starym kredycie.</p>{% endif %}
   {% if cmp.missing %}<p class="small warn-text">Brakuje {{ cmp.missing }} {{ cmp.missing | plural("raty", "rat", "rat") }} z harmonogramu w porównaniu (np. po ręcznej edycji kredytu), więc sumy mogą być niepełne.</p>{% endif %}

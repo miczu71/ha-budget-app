@@ -18,7 +18,8 @@ from budget import loan, loan_sim, money, rate_history, wibor
 ZERO = money.ZERO
 MANUAL_CHANGE = (
     "Kapitał kredytu zmieniono ręcznie (np. po nadpłacie), więc porównanie zawyżałoby"
-    " albo gubiło różnicę."
+    " albo gubiło różnicę. Aby liczyć od obecnego kapitału, wyłącz porównanie w edycji kredytu,"
+    " zapisz i włącz ponownie."
 )
 
 
@@ -82,17 +83,6 @@ class _OldRate(loan.Scenario):
         return self.quotes[quoted] + self.old.margin
 
 
-def _chain_holds(conn: sqlite3.Connection, lo: loan.Loan) -> bool:
-    """Czy kapitał kredytu wynika z punktu startu i samych przeliczeń. Dozwolony jest każdy stan
-    z tego łańcucha, więc ręczne cofnięcie przeliczenia też."""
-    allowed = {(lo.compare_principal, lo.compare_principal_date)}
-    for r in loan.reprices(conn, lo.id):
-        if (r.old_principal, r.old_principal_date) not in allowed:
-            return False
-        allowed.add((r.principal, r.reset))
-    return (lo.principal, lo.principal_date) in allowed
-
-
 def fixing_days(
     conn: sqlite3.Connection, loans: list[loan.Loan], today: date
 ) -> dict[str, list[date]]:
@@ -126,15 +116,18 @@ def compare(conn: sqlite3.Connection, lo: loan.Loan, today: date) -> Comparison 
             problem=f"Kredyt „{old.name}” nie ma daty zmiany oprocentowania — uzupełnij ją.",
             old_name=old.name,
         )
-    if not _chain_holds(conn, lo):
-        return Comparison(problem=MANUAL_CHANGE, old_name=old.name)
     start, since = lo.compare_principal, lo.compare_principal_date
     assert start is not None and since is not None
+    now = (lo.principal, lo.principal_date)
+    if not loan.follows(loan.reprices(conn, lo.id), (start, since), now):
+        return Comparison(problem=MANUAL_CHANGE, old_name=old.name)
     base = replace(
         lo,
         principal=start,
         principal_date=since,
-        first_payment_date=lo.compare_first_payment_date,
+        first_payment_date=(
+            lo.first_payment_date if now == (start, since) else lo.compare_first_payment_date
+        ),
         reference_index=old.reference_index,
         margin=old.margin,
         day_count=old.day_count,

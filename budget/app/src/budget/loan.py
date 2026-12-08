@@ -297,7 +297,7 @@ def save(
         if previous:
             compare = previous.compare_loan_id
     elif compare_loan_id:
-        # `isdigit` przepuszcza np. „²”, a liczba o 19 i więcej cyfrach może przekroczyć zakres SQLite
+        # `isdigit` przepuszcza np. „²”, a 19 i więcej cyfr może przekroczyć zakres SQLite
         compare = int(compare_loan_id) if re.fullmatch("[0-9]{1,18}", compare_loan_id) else None
         if compare is not None and compare == loan_id:
             raise LoanError("Nie można porównać kredytu z samym sobą.")
@@ -311,15 +311,18 @@ def save(
                 previous.compare_principal_date,
                 previous.compare_first_payment_date,
             )
-        elif loan_id is not None and (trail := reprices(conn, loan_id)):
-            first_trail = trail[0]
-            origin = (
-                first_trail.old_principal,
-                first_trail.old_principal_date,
-                first_trail.old_first_payment_date,
-            )
         else:
             origin = (capital, start, first)
+            trail = [] if loan_id is None else reprices(conn, loan_id)
+            # po ręcznej korekcie kapitał nie wynika ze śladów: porównanie liczy od niej
+            if trail and follows(
+                trail, (trail[0].old_principal, trail[0].old_principal_date), (capital, start)
+            ):
+                origin = (
+                    trail[0].old_principal,
+                    trail[0].old_principal_date,
+                    trail[0].old_first_payment_date,
+                )
     values = (
         clean,
         str(capital),
@@ -583,6 +586,21 @@ def reprices(conn: sqlite3.Connection, loan_id: int) -> list[Reprice]:
         )
         for r in rows
     ]
+
+
+def follows(
+    trail: list[Reprice], origin: tuple[Decimal, date], state: tuple[Decimal, date]
+) -> bool:
+    """Czy stan (kapitał, dzień) wynika z `origin` i samych przeliczeń po nim. Dozwolony jest każdy
+    stan z tego łańcucha, więc ręczne cofnięcie przeliczenia też."""
+    allowed = {origin}
+    for r in trail:
+        if r.reset <= origin[1]:
+            continue
+        if (r.old_principal, r.old_principal_date) not in allowed:
+            return False
+        allowed.add((r.principal, r.reset))
+    return state in allowed
 
 
 def history(conn: sqlite3.Connection, lo: Loan) -> list[Installment]:

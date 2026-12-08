@@ -15,7 +15,7 @@ from budget.service import Service
 from budget.storage import db
 
 from .test_loan import _series, make
-from .test_loan_compare import daily, history, old_loan
+from .test_loan_compare import daily, history, move_payment_day_after_reprice, old_loan
 from .test_web import INGRESS, _client
 
 __all__ = ["service"]
@@ -449,20 +449,18 @@ async def test_compare_card_states_start_quote_and_warnings(
     assert "stawkę wpisaną w starym kredycie" in (await client.get("/loan")).text
 
 
-@pytest.mark.parametrize(
-    ("first", "text"), [("2026-03-20", "Brakuje 1 raty"), ("2026-04-20", "Brakuje 2 rat ")]
-)
+@pytest.mark.parametrize(("index", "text"), [(0, "Brakuje 1 raty"), (1, "Brakuje 2 rat ")])
 async def test_compare_card_reports_missing_installments(
     client: httpx.AsyncClient,
     service: Service,
     monkeypatch: pytest.MonkeyPatch,
-    first: str,
+    index: int,
     text: str,
 ) -> None:
     now = datetime(2026, 6, 15, 7)
     monkeypatch.setattr(service, "now", lambda: now)
     _compare_setup(service, now)
-    make(service.conn, loan_id=2, name="Nowy", margin="1", first_payment_date=first)
+    move_payment_day_after_reprice(service.conn, 2, index, margin="1")
     assert text in (await client.get("/loan")).text
 
 
@@ -541,3 +539,29 @@ async def test_saving_a_compared_loan_reads_quotes_in_the_background(
     release.set()
     await asyncio.sleep(0.01)
     assert "brak sieci" in caplog.text
+
+
+async def test_save_during_a_quote_read_reads_again_afterwards(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = asyncio.Event()
+    calls: list[str] = []
+    running = 0
+
+    async def slow(conn: object, now: object, index: str, wanted: object) -> None:
+        nonlocal running
+        running += 1
+        assert running == 1  # dwa odczyty naraz nadpisałyby sobie zapis
+        calls.append(index)
+        await gate.wait()
+        running -= 1
+
+    monkeypatch.setattr(wibor, "refresh", slow)
+    make(service.conn)
+    service.watch_wibor_soon()
+    await asyncio.sleep(0.01)
+    service.watch_wibor_soon()
+    await asyncio.sleep(0.01)
+    gate.set()
+    await asyncio.gather(*service._wibor_tasks)
+    assert calls == ["WIBOR3M", "WIBOR3M"]

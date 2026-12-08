@@ -158,15 +158,34 @@ def test_late_first_installment_survives_the_reprice(conn: sqlite3.Connection) -
     assert got.rows[0].day == date(2026, 3, 20) and got.missing == 0
 
 
+def move_payment_day_after_reprice(
+    c: sqlite3.Connection, loan_id: int, index: int, **kw: object
+) -> None:
+    """Przeliczenie po racie `index`, potem zmiana dnia raty z 20 na 25: starsze raty bazy nie
+    mają pary w faktycznych."""
+    lo = loan.get(c, loan_id)
+    paid = loan.schedule(lo)[index]
+    loan.record_reprice(c, lo, paid, paid.day, lo.reference_rate)
+    make(
+        c,
+        loan_id=loan_id,
+        name=lo.name,
+        principal=str(paid.balance),
+        principal_date=paid.day.isoformat(),
+        payment_day="25",
+        **kw,
+    )
+
+
 def test_holes_before_the_last_actual_installment_are_counted(
     conn: sqlite3.Connection,
 ) -> None:
     lo = pair(conn)
-    make(conn, loan_id=lo.id, first_payment_date="2026-04-20")  # ten sam kapitał i dzień
+    move_payment_day_after_reprice(conn, lo.id, 1)
     history(conn, daily(date(2026, 1, 1), TODAY))
     got = run(conn, loan.get(conn, lo.id))
-    assert got.problem is None and got.missing == 2  # luty i marzec
-    assert got.rows[0].day == date(2026, 4, 20)
+    assert got.problem is None and got.missing == 2  # 25.01 i 25.02
+    assert got.rows[0].day == date(2026, 3, 25)
     assert got.saved_total == got.rows[-1].total_base - got.rows[-1].total_new
 
 
@@ -367,3 +386,52 @@ def test_quote_fetched_for_the_comparison_is_used(conn: sqlite3.Connection) -> N
     assert run(conn, lo).problem
     db.kv_set(conn, "wibor", {"quotes": {"2026-04-15": "5"}})
     assert run(conn, lo).problem is None
+
+
+def test_switching_off_and_on_restarts_from_the_corrected_capital(
+    conn: sqlite3.Connection,
+) -> None:
+    got = reprice_then_edit(conn, principal="90000", principal_date="2026-04-20")
+    assert got.problem is not None and "włącz ponownie" in got.problem
+    new = next(lo for lo in loan.all_loans(conn) if lo.name == "Nowy")
+    for choice in ("", str(new.compare_loan_id)):
+        make(
+            conn,
+            loan_id=new.id,
+            name="Nowy",
+            principal="90000",
+            principal_date="2026-04-20",
+            reference_index="POLSTR1M",
+            rate_reset_date="2026-02-20",
+            last_payment_date=new.last_payment_date.isoformat(),
+            compare_loan_id=choice,
+        )
+    again = run(conn, loan.get(conn, new.id))
+    assert again.problem is None and again.rows and again.missing == 0
+    assert (again.start_principal, again.start_date) == (Decimal(90000), date(2026, 4, 20))
+
+
+def test_first_installment_date_edited_before_any_reprice_moves_both_sides(
+    conn: sqlite3.Connection,
+) -> None:
+    lo = pair(conn)
+    history(conn, daily(date(2026, 1, 1), TODAY))
+    make(conn, loan_id=lo.id, first_payment_date="2026-03-20")
+    got = run(conn, loan.get(conn, lo.id))
+    assert got.rows[0].day == date(2026, 3, 20)
+    assert got.missing == 0 and got.saved_total == 0  # te same stopy i okresy
+
+
+def test_reset_before_the_first_installment_is_not_preliminary(conn: sqlite3.Connection) -> None:
+    lo = polstr(
+        conn, name="Nowy", first_payment_date="2026-03-20", compare_loan_id=str(old_loan(conn))
+    )
+    history(conn, daily(date(2026, 1, 1), TODAY))
+    feed(conn, {"2026-02-20": "5.00000"})  # `reprice` tę zmianę pomija
+    assert not run(conn, lo, date(2026, 3, 25)).provisional
+
+
+def test_wibor_reset_without_a_quote_is_preliminary(conn: sqlite3.Connection) -> None:
+    new = make(conn, rate_reset_date="2026-01-20", compare_loan_id=str(old_loan(conn)))
+    history(conn, daily(date(2026, 1, 1), TODAY))
+    assert run(conn, loan.get(conn, new)).provisional
