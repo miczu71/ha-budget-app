@@ -13,7 +13,7 @@
 
 ## Status
 
-Wydane 2026-12-08 jako 0.85.0 (`8e3d0e9`): 2362 testy, ruff, mypy, CI zielone; add-on zaktualizowany. Dalej: weryfikacja panelu i dane na żywo.
+Wydane 2026-12-08 jako 0.85.0 (`8e3d0e9`): 2362 testy, ruff, mypy, CI zielone; add-on zaktualizowany. Zweryfikowane na żywo 2026-12-08 (panel przez Ingress, 360/390 px, encja kredytu).
 
 ## Znane ograniczenia
 
@@ -21,6 +21,7 @@ Wydane 2026-12-08 jako 0.85.0 (`8e3d0e9`): 2362 testy, ruff, mypy, CI zielone; a
 - Ostatni miesiąc promocji kończący się przed 25. nie dostaje przypomnienia o wpływie.
 - Warunek „nagroda” dopasowuje samą kwotę wpływu.
 - Stawki prognozy i promocji pokazywane z kropką zamiast przecinka.
+- Po dodaniu kredytu z nowym wskaźnikiem prognoza pojawia się dopiero po porannym obiegu notowań.
 
 ## Rollback
 
