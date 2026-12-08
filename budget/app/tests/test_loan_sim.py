@@ -267,12 +267,14 @@ def test_wibor_ignores_a_quote_much_older_than_the_fixing_day(
     assert (loan_sim.pending(conn, lo, date(2026, 4, 15)) is not None) is final
 
 
-def test_plain_schedule_ignores_the_scenario(conn: sqlite3.Connection) -> None:
+def test_untouched_scenario_matches_the_bank_schedule(conn: sqlite3.Connection) -> None:
+    """Różnica raty w kalkulatorze porównuje z `loan.schedule`, więc przebieg bez zmian musi
+    dawać te same kwoty."""
     lo = lo_of(conn)
     same = loan_sim.simulate(lo, Scenario(), TODAY, NO_SAVINGS)
-    assert same is not None and same.plain.rows == same.scen.rows
+    assert same is not None
+    bank = {r.day: r for r in loan.schedule(lo)}
+    assert same.scen.rows == [bank[r.day] for r in same.scen.rows]
     sim = loan_sim.simulate(lo, Scenario(monthly=Decimal("1000")), TODAY, NO_SAVINGS)
     assert sim is not None
-    assert sim.plain.rows == same.plain.rows
     assert any(r.extra > 0 for r in sim.scen.rows)
-    assert all(r.extra == 0 for r in sim.plain.rows)

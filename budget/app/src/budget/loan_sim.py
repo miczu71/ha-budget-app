@@ -58,7 +58,6 @@ class Result:
     savings_gross: Decimal  # efektywna stopa konta dla kwoty nadpłaty, % rocznie
     wealth_overpay: Decimal
     wealth_save: Decimal
-    plain: Outcome  # harmonogram kredytu bez zmian z kalkulatora (stan z banku)
 
     @property
     def savings_net(self) -> Decimal:
@@ -444,7 +443,6 @@ def simulate(
         gross,
         wealth_over.quantize(money.CENT),
         wealth_save.quantize(money.CENT),
-        Outcome(loan.run(lo, balance, prev, when, Scenario(), seed)),
     )
 
 

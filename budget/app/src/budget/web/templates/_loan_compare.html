@@ -4,9 +4,8 @@
 {% if cmp %}
 {% set chart = compare_charts[lo.id] %}
 {% set past = cmp.rows | rejectattr("forecast") | list %}
-{% set n = cmp.missing %}
 <section class="card piggy" id="loan-compare-{{ lo.id }}">
-  <h2>Odsetki: porównanie z „{{ compare_names[lo.id] }}”</h2>
+  <h2>Odsetki: porównanie z „{{ cmp.old_name }}”</h2>
   {% if cmp.problem %}
   <p class="warn-text">{{ cmp.problem }}</p>
   {% else %}
@@ -19,7 +18,7 @@
     </div>
     <div class="stat"><span class="stat-label">Do końca (szacunek przy dzisiejszych stopach)</span><span class="stat-value">{{ diff_words(cmp.saved_total) }}</span><span class="small muted">odsetki tego kredytu wobec starego</span></div>
   </div>
-  {% if n %}<p class="small warn-text">Brakuje {{ n }} {{ "ratę" if n == 1 else "raty" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "rat" }} z harmonogramu w porównaniu (np. po ręcznej edycji kredytu), więc sumy mogą być niepełne.</p>{% endif %}
+  {% if cmp.missing %}<p class="small warn-text">Brakuje {{ cmp.missing }} {{ cmp.missing | plural("ratę", "raty", "rat") }} z harmonogramu w porównaniu (np. po ręcznej edycji kredytu), więc sumy mogą być niepełne.</p>{% endif %}
   {% if chart %}
   <p class="bars-legend small">{% for l in chart.lines %}<span><i class="dot {{ l.color }}"></i>{{ l.label }} <strong>{{ l.last | money("PLN") }}</strong></span>{% endfor %}</p>
   <svg class="bars cmp-svg" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Odsetki narastająco od {{ chart.x_labels[0][1] }} do {{ chart.x_labels[-1][1] }}: {% for l in chart.lines %}{{ l.label }} {{ l.last | money("PLN") }}{{ "; " if not loop.last }}{% endfor %}. Linia przerywana to prognoza przy dzisiejszych stopach.">

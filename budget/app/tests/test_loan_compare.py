@@ -195,3 +195,17 @@ def test_compare_loan_must_exist_and_differ(conn: sqlite3.Connection, bad: str) 
     with pytest.raises(loan.LoanError):
         make(conn, loan_id=new, compare_loan_id=str(new) if bad == "self" else bad)
     assert loan.get(conn, new).compare_loan_id is None
+
+
+def test_past_fixing_days_of_the_old_loan_are_wanted(conn: sqlite3.Connection) -> None:
+    lo = pair(conn)  # start 20.01, zmiany co 3 mies.: 20.04 i 20.07
+    assert loan_compare.fixing_days(conn, [lo], TODAY) == {"WIBOR3M": [date(2026, 4, 15)]}
+    assert loan_compare.fixing_days(conn, [loan.get(conn, make(conn, name="Sam"))], TODAY) == {}
+
+
+def test_quote_fetched_for_the_comparison_is_used(conn: sqlite3.Connection) -> None:
+    lo = pair(conn)
+    history(conn, daily(date(2026, 1, 1), date(2026, 3, 31)))  # przerwa wokół fixingu
+    assert run(conn, lo).problem
+    db.kv_set(conn, "wibor", {"quotes": {"2026-04-15": "5"}})
+    assert run(conn, lo).problem is None

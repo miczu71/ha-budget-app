@@ -35,6 +35,7 @@ class Comparison:
     saved_total: Decimal = ZERO  # to samo do końca kredytu
     problem: str | None = None  # dlaczego nie da się policzyć
     missing: int = 0  # raty bazy do dziś bez raty faktycznej
+    old_name: str = ""
 
 
 class _NoQuote(Exception):
@@ -67,6 +68,37 @@ class _OldRate(loan.Scenario):
         return self.quotes[quoted] + self.old.margin
 
 
+def _origin(conn: sqlite3.Connection, lo: loan.Loan) -> tuple[Decimal, date, date | None]:
+    """Kapitał, data i pierwsza rata z początku kredytu: przeliczenia je przesuwają, więc po
+    pierwszym przeliczeniu są w jego śladzie."""
+    trail = loan.reprices(conn, lo.id)
+    if trail:
+        return trail[0].old_principal, trail[0].old_principal_date, trail[0].old_first_payment_date
+    return lo.principal, lo.principal_date, lo.first_payment_date
+
+
+def fixing_days(
+    conn: sqlite3.Connection, loans: list[loan.Loan], today: date
+) -> dict[str, list[date]]:
+    """Wskaźnik → minione dni fixingu potrzebne do porównań. Stary kredyt jest zarchiwizowany,
+    więc bez tego notowanie z dnia, w którym add-on nie działał, nie wróciłoby nigdy."""
+    out: dict[str, list[date]] = {}
+    for lo in loans:
+        if lo.compare_loan_id is None:
+            continue
+        old = loan.get(conn, lo.compare_loan_id)
+        if old.rate_reset_date is None:
+            continue
+        reset = _origin(conn, lo)[1]
+        while True:
+            reset = loan.resets(old.rate_reset_date, reset, old.reset_months)[1]
+            fixing = wibor.fixing_day(reset, old.reference_index)
+            if fixing > today:
+                break
+            out.setdefault(old.reference_index, []).append(fixing)
+    return out
+
+
 def compare(conn: sqlite3.Connection, lo: loan.Loan, today: date) -> Comparison | None:
     """None, gdy kredyt nie ma wskazanego kredytu do porównania."""
     if lo.compare_loan_id is None:
@@ -74,13 +106,10 @@ def compare(conn: sqlite3.Connection, lo: loan.Loan, today: date) -> Comparison 
     old = loan.get(conn, lo.compare_loan_id)
     if old.rate_reset_date is None:
         return Comparison(
-            problem=f"Kredyt „{old.name}” nie ma daty zmiany oprocentowania — uzupełnij ją."
+            problem=f"Kredyt „{old.name}” nie ma daty zmiany oprocentowania — uzupełnij ją.",
+            old_name=old.name,
         )
-    start, since, first = lo.principal, lo.principal_date, lo.first_payment_date
-    trail = loan.reprices(conn, lo.id)
-    if trail:  # przeliczenia przesunęły kapitał; początek kredytu jest w pierwszym śladzie
-        start, since = trail[0].old_principal, trail[0].old_principal_date
-        first = trail[0].old_first_payment_date
+    start, since, first = _origin(conn, lo)
     base = replace(
         lo,
         principal=start,
@@ -96,14 +125,15 @@ def compare(conn: sqlite3.Connection, lo: loan.Loan, today: date) -> Comparison 
     scen = _OldRate(
         old=old,
         anchor=old.rate_reset_date,
-        quotes=rate_history.quotes(conn, old.reference_index),
+        quotes=rate_history.quotes(conn, old.reference_index)
+        | wibor.quotes(conn, old.reference_index),
         now=today,
         since=since,
     )
     try:
         basis = loan.run(base, start, since, since, scen)
     except _NoQuote as exc:
-        return Comparison(problem=str(exc))
+        return Comparison(problem=str(exc), old_name=old.name)
     actual = {i.day: i for i in loan.history(conn, lo) + loan.schedule(lo)}
     rows: list[Row] = []
     total_new = total_base = saved_to_date = ZERO
@@ -118,4 +148,6 @@ def compare(conn: sqlite3.Connection, lo: loan.Loan, today: date) -> Comparison 
         if i.day <= today:
             saved_to_date += i.interest - paid.interest
         rows.append(Row(i.day, paid.interest, i.interest, total_new, total_base, i.day > today))
-    return Comparison(rows, saved_to_date, total_base - total_new, missing=missing)
+    return Comparison(
+        rows, saved_to_date, total_base - total_new, missing=missing, old_name=old.name
+    )

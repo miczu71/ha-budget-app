@@ -48,14 +48,8 @@ def router(panel: Panel) -> APIRouter:
             "loan.html",
             today=today,
             comparisons=comparisons,
-            compare_names={
-                lo.id: loan.get(conn, lo.compare_loan_id).name
-                for lo in loans
-                if lo.compare_loan_id is not None
-            },
             compare_charts={
-                lid: charts.compare_chart(c.rows, today) if c else None
-                for lid, c in comparisons.items()
+                lid: charts.compare_chart(c.rows) if c else None for lid, c in comparisons.items()
             },
             forecasts={lo.id: loan_sim.forecast(conn, lo, today) for lo in loans},
             pendings={lo.id: loan_sim.pending(conn, lo, today) for lo in loans},
@@ -162,6 +156,8 @@ def router(panel: Panel) -> APIRouter:
             table_open = q.get("table") == "1"
             schedule_open = q.get("schedule") == "1"
             table = loan_sim.variants(lo, scen, today, step) if sim and table_open else []
+            # raty z banku po dniu, do różnicy raty w rozwiniętym harmonogramie
+            bank = {i.day: i for i in loan.schedule(lo)} if schedule_open else {}
         except (loan.LoanError, money.AmountError, ValueError) as exc:
             return panel.partial(
                 request, "_loan_calc.html", error=str(exc) or "Nieprawidłowe dane."
@@ -174,6 +170,7 @@ def router(panel: Panel) -> APIRouter:
             table=table,
             table_open=table_open,
             schedule_open=schedule_open,
+            bank=bank,
             step=step,
             scen=scen,
             months=months,

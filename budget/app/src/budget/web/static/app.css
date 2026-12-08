@@ -1170,15 +1170,11 @@ table.inv td.inv-items { max-width: 22rem; overflow-wrap: anywhere; }
 .rate-ranges { display: flex; flex-wrap: wrap; gap: 6px; }
 .rate-ranges button.chip { min-height: var(--tap); min-width: var(--tap); }
 .rate-svg { touch-action: pan-y; cursor: crosshair; user-select: none; }
-.rate-svg g.c1 { color: var(--chart-1); }
-.rate-svg g.c4 { color: var(--chart-4); }
-.rate-svg g circle { fill: currentColor; }
-.rate-svg .rate-line { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.rate-svg g.c1, .cmp-svg g.c1 { color: var(--chart-1); }
+.rate-svg g.c4, .cmp-svg g.c4 { color: var(--chart-4); }
+.rate-svg g circle, .cmp-svg g circle { fill: currentColor; }
+.rate-svg .rate-line, .cmp-svg .cmp-line { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 .rate-svg .rate-cursor { stroke: var(--text-3); stroke-width: 1; }
 
 /* porównanie odsetek kredytów (M42 E2): kolory jak wykres stóp, prognoza przerywaną kreską */
-.cmp-svg g.c1 { color: var(--chart-1); }
-.cmp-svg g.c4 { color: var(--chart-4); }
-.cmp-svg g circle { fill: currentColor; }
-.cmp-svg .cmp-line { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 .cmp-svg .cmp-forecast { stroke-dasharray: 4 3; }

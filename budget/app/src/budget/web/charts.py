@@ -581,9 +581,9 @@ class CompareChart:
     baseline: float = FC_HEIGHT - BOTTOM
 
 
-def compare_chart(rows: Sequence[Row], today: date) -> CompareChart | None:
+def compare_chart(rows: Sequence[Row]) -> CompareChart | None:
     """Odsetki narastająco: nowy kredyt i stary (`total_new`, `total_base`) na osi czasu rat.
-    Raty po `today` to prognoza. None: nie ma rat do rysowania."""
+    Wiersze z `forecast` to prognoza. None: nie ma rat do rysowania."""
     if not rows:
         return None
     start, end = rows[0].day, rows[-1].day
@@ -608,10 +608,10 @@ def compare_chart(rows: Sequence[Row], today: date) -> CompareChart | None:
         return " ".join(f"{x_at(d):.1f},{y_at(float(v)):.1f}" for d, v in line)
 
     lines = []
+    paid = sum(not r.forecast for r in rows)
     for label, color, line in series:
-        done = [(d, v) for d, v in line if d <= today]
-        ahead = [(d, v) for d, v in line if d > today]
-        forecast = done[-1:] + ahead if ahead else []
+        done = line[:paid]
+        forecast = line[max(paid - 1, 0) :] if paid < len(line) else []
         last_day, last_value = line[-1]
         lines.append(
             CompareLine(

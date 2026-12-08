@@ -33,6 +33,7 @@ from budget import (
     ledger,
     lidl_link,
     loan,
+    loan_compare,
     loan_sim,
     networth,
     notifications,
@@ -469,8 +470,9 @@ class Service:
         przeliczenie kredytów po zmianie stopy (M41 E3b)."""
         loans = loan.all_loans(self.conn)
         today = self.now().date()
-        for index in sorted({lo.reference_index for lo in loans}):
-            wanted = [
+        compared = loan_compare.fixing_days(self.conn, loans, today)
+        for index in sorted({lo.reference_index for lo in loans} | compared.keys()):
+            wanted = compared.get(index, []) + [
                 wibor.fixing_day(d, index)
                 for lo in loans
                 if lo.reference_index == index and lo.rate_reset_date

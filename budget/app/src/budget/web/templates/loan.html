@@ -61,7 +61,7 @@
   <div class="inline">
     <label>Porównaj odsetki z
       <select name="compare_loan_id">
-        <option value="">— brak —</option>{% for old in archived if not lo or old.id != lo.id %}
+        <option value="">— brak —</option>{% for old in archived %}
         <option value="{{ old.id }}"{{ " selected" if lo and lo.compare_loan_id == old.id }}>{{ old.name }}</option>{% endfor %}
       </select>
     </label>
