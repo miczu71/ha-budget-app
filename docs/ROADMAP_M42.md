@@ -3,7 +3,7 @@
 Kolejność: E0 harmonogram w kalkulatorze → E1 silnik porównania → E2 karta; jedno wydanie.
 Warunki kredytów użytkownika nie trafiają do repo; testy na danych syntetycznych.
 
-## Status (2026-12-08)
+## Status (2026-12-08) — ZAMKNIĘTY
 - E0 ✅ `5589e19` — harmonogram w kalkulatorze (verifier ACCEPT).
 - E1 ✅ `8a11212` — silnik porównania (verifier ACCEPT). Dodane względem planu: zmiana obowiązująca w dniu startu
   bez zapisanego notowania bierze stawkę ze starego kredytu (historia WIBOR 3M wstecz ma tylko końce miesięcy).
@@ -14,8 +14,8 @@ Warunki kredytów użytkownika nie trafiają do repo; testy na danych syntetyczn
   Punkt startu porównania jest zapisywany w 041; `PLAN_M42_release_fix.md`.
 - Wydanie 0.86.0 ✅ `62709f5` — zainstalowane 2026-12-08, CI zielone, porównanie włączone w panelu, log i konsola bez błędów.
 - 0.86.1 ✅ `6aaeb53` — pole na datę zmiany oprocentowania porównywanego kredytu; na żywo widoczne, CI zielone.
-- ⏸ Czeka na datę od usera (wpisana w panelu albo podana w rozmowie) → sprawdzenie kwot na karcie → zamknięcie
-  (ROADMAP.md, M42).
+- ZAMKNIĘTY 2026-12-08: data wpisana w panelu, karta liczy, „do dziś” 0 przed pierwszą ratą, konsola czysta.
+  Otwarte po zamknięciu: po pierwszej racie „do dziś” = różnica tej raty; re-sync design-systemu (`.cmp-*`, `.nowrap`).
 
 ## Kontekst
 Ogólnie: kredyt można porównać z innym, zarchiwizowanym. Cel: widzieć narastająco różnicę
