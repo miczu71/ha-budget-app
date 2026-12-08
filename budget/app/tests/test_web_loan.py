@@ -565,3 +565,44 @@ async def test_save_during_a_quote_read_reads_again_afterwards(
     gate.set()
     await asyncio.gather(*service._wibor_tasks)
     assert calls == ["WIBOR3M", "WIBOR3M"]
+
+
+async def test_missing_reset_date_of_the_compared_loan_can_be_entered_and_fixed(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 6, 15, 7)
+    monkeypatch.setattr(service, "now", lambda: now)
+    old = old_loan(service.conn, rate_reset_date=None)
+    new = make(service.conn, name="Nowy", compare_loan_id=str(old))
+    history(service.conn, daily(date(2026, 1, 1), now.date()))
+    before = loan.get(service.conn, new)
+    page = (await client.get("/loan")).text
+    assert "nie ma daty zmiany oprocentowania" in page
+    assert f'action="{INGRESS}/loan/{new}/compare-reset"' in page
+
+    url = f"/loan/{new}/compare-reset"
+    assert (await client.post(url, data={"rate_reset_date": "2026-01-20"})).status_code == 303
+    assert loan.get(service.conn, old).rate_reset_date == date(2026, 1, 20)
+    assert loan.get(service.conn, new) == before
+    page = (await client.get("/loan")).text
+    assert "cmp-stats" in page and "nie ma daty" not in page
+    assert 'value="2026-01-20"' in page  # pomyłkę da się poprawić
+
+    for bad in ("", "wczoraj"):
+        await client.post(url, data={"rate_reset_date": bad})
+        assert loan.get(service.conn, old).rate_reset_date == date(2026, 1, 20)
+    await client.post(url, data={"rate_reset_date": "2026-02-20"})
+    assert loan.get(service.conn, old).rate_reset_date == date(2026, 2, 20)
+
+
+async def test_compare_reset_without_a_comparison_changes_nothing(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    old = old_loan(service.conn, rate_reset_date=None)
+    new = make(service.conn, name="Nowy")
+    response = await client.post(
+        f"/loan/{new}/compare-reset", data={"rate_reset_date": "2026-01-20"}
+    )
+    assert response.status_code == 303
+    assert loan.get(service.conn, old).rate_reset_date is None
+    assert loan.get(service.conn, new).rate_reset_date is None

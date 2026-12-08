@@ -371,6 +371,19 @@ def save(
         raise LoanError("Kredyt o tej nazwie już jest.") from exc
 
 
+def set_compared_reset(conn: sqlite3.Connection, loan_id: int, value: str | None) -> None:
+    """Dzień zmiany oprocentowania kredytu, z którym porównuje `loan_id`: zarchiwizowanego nie da
+    się edytować formularzem, a bez tej daty nie ma porównania."""
+    compared = get(conn, loan_id).compare_loan_id
+    if compared is None:
+        raise LoanError("Ten kredyt nie ma wskazanego porównania.")
+    old = get(conn, compared)
+    day = _date(value, "Podaj datę zmiany oprocentowania.")
+    if old.reference_index == "POLSTR1M" and day.day != old.payment_day:
+        raise LoanError("Data zmiany oprocentowania POLSTR 1M musi wypadać w dniu raty.")
+    conn.execute("UPDATE loan SET rate_reset_date = ? WHERE id = ?", (day.isoformat(), compared))
+
+
 def archive(conn: sqlite3.Connection, loan_id: int) -> None:
     get(conn, loan_id)
     conn.execute("UPDATE loan SET archived_at = ? WHERE id = ?", (now_iso(), loan_id))

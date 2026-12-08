@@ -1,5 +1,10 @@
 {# Porównanie odsetek z poprzednim kredytem (M42 E2); karta pod kredytem, gdy wskazano kredyt do porównania #}
 {% macro diff_words(v) %}{% if v > 0 %}mniej o {{ v | money("PLN") }}{% elif v < 0 %}więcej o {{ (-v) | money("PLN") }}{% else %}tyle samo{% endif %}{% endmacro %}
+{% macro reset_form(old) %}<form class="rule-form" method="post" action="{{ base }}/loan/{{ lo.id }}/compare-reset" hx-boost="false">
+  <label>Dzień zmiany oprocentowania „{{ old.name }}”<input type="date" name="rate_reset_date" value="{{ old.rate_reset_date or '' }}" required></label>
+  <p class="small muted">Dowolny dzień, w którym bank zmieniał oprocentowanie tego kredytu.</p>
+  <button>Zapisz datę</button>
+</form>{% endmacro %}
 {% set cmp = comparisons[lo.id] %}
 {% if cmp %}
 {% set chart = compare_charts[lo.id] %}
@@ -47,5 +52,8 @@
   </details>
   {% endif %}
   {% endif %}
+  {% set old = compared[lo.id] %}
+  {% if old.rate_reset_date %}<details class="piggy-new"><summary>Popraw datę zmiany starego kredytu</summary>{{ reset_form(old) }}</details>
+  {% else %}{{ reset_form(old) }}{% endif %}
 </section>
 {% endif %}

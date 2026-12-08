@@ -48,6 +48,11 @@ def router(panel: Panel) -> APIRouter:
             "loan.html",
             today=today,
             comparisons=comparisons,
+            compared={
+                lo.id: loan.get(conn, lo.compare_loan_id)
+                for lo in loans
+                if lo.compare_loan_id is not None
+            },
             compare_charts={
                 lid: charts.compare_chart(c.rows) if c else None for lid, c in comparisons.items()
             },
@@ -117,6 +122,16 @@ def router(panel: Panel) -> APIRouter:
     @r.post("/loan/{loan_id}")
     async def change(request: Request, loan_id: int) -> Response:
         return await save(request, loan_id)
+
+    @r.post("/loan/{loan_id}/compare-reset")
+    async def compare_reset(request: Request, loan_id: int) -> Response:
+        form = await request.form()
+        try:
+            loan.set_compared_reset(conn, loan_id, str(form.get("rate_reset_date", "")))
+        except loan.LoanError as exc:
+            return panel.redirect(request, "/loan", str(exc), "error")
+        panel.service.watch_wibor_soon()
+        return panel.redirect(request, "/loan", "Zapisano datę zmiany oprocentowania.")
 
     @r.get("/loan/{loan_id}/calc", response_class=HTMLResponse)
     async def calc(request: Request, loan_id: int) -> HTMLResponse:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.86.1
+
+**Poprawka porównania odsetek.** Gdy porównywany (zarchiwizowany) kredyt nie ma daty zmiany oprocentowania, można ją
+wpisać na karcie porównania, a później poprawić. Wcześniej karta prosiła o datę, której nie dało się uzupełnić.
+
 ## 0.86.0
 
 **Porównanie odsetek i pełny harmonogram w kalkulatorze nadpłaty.**
