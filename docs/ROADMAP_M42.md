@@ -12,7 +12,10 @@ Warunki kredytów użytkownika nie trafiają do repo; testy na danych syntetyczn
   zrobione. Harmonogram w kalkulatorze liczy teraz różnicę względem `loan.schedule` (bez `Result.plain`).
 - M42-release-fix ✅ `9224e51` (verifier ACCEPT) + druga runda po code-review; 2423 passed, ruff/mypy czysto.
   Punkt startu porównania jest zapisywany w 041; `PLAN_M42_release_fix.md`.
-- Wydanie 0.86.0 🔶 — tag i weryfikacja na żywo.
+- Wydanie 0.86.0 ✅ `62709f5` — zainstalowane 2026-12-08, CI zielone, porównanie włączone w panelu, log i konsola bez błędów.
+- ⏸ Porównanie nie liczy: zarchiwizowany kredyt nie ma daty zmiany oprocentowania, a panel nie pozwala edytować
+  zarchiwizowanego (komunikat „uzupełnij ją” nie ma jak być spełniony). Czeka na datę od usera i zgodę na 0.86.1
+  (pole na tę datę), potem: sprawdzenie karty na żywo → zamknięcie (ROADMAP.md, M42).
 
 ## Kontekst
 Ogólnie: kredyt można porównać z innym, zarchiwizowanym. Cel: widzieć narastająco różnicę
