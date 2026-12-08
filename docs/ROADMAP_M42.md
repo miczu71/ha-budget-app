@@ -3,6 +3,13 @@
 Kolejność: E0 harmonogram w kalkulatorze → E1 silnik porównania → E2 karta; jedno wydanie.
 Warunki kredytów użytkownika nie trafiają do repo; testy na danych syntetycznych.
 
+## Status (2026-12-08)
+- E0 ✅ `5589e19` — harmonogram w kalkulatorze (verifier ACCEPT).
+- E1 ✅ `8a11212` — silnik porównania (verifier ACCEPT). Dodane względem planu: zmiana obowiązująca w dniu startu
+  bez zapisanego notowania bierze stawkę ze starego kredytu (historia WIBOR 3M wstecz ma tylko końce miesięcy).
+- E2 ✅ `ec595e8` — karta porównania (verifier ACCEPT). Pełny pytest po scaleniu: 2384 passed, ruff czysto.
+- M42-release ⬜ — `simplify` → `code-review` + recenzenci → sprawdzenie w przeglądarce → `release` 0.86.0 → na żywo.
+
 ## Kontekst
 Po M41 aktywny jest kredyt na POLSTR 1M, a poprzedni (WIBOR 3M) jest zarchiwizowany. Użytkownik chce widzieć,
 ile zmiana kredytu oszczędza na odsetkach, narastająco. Decyzje z wywiadu (2026-12-08):
