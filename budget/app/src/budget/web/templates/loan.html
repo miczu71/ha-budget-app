@@ -57,6 +57,16 @@
       </select>
     </label>
   </div>
+  {% if archived %}
+  <div class="inline">
+    <label>Porównaj odsetki z
+      <select name="compare_loan_id">
+        <option value="">— brak —</option>{% for old in archived if not lo or old.id != lo.id %}
+        <option value="{{ old.id }}"{{ " selected" if lo and lo.compare_loan_id == old.id }}>{{ old.name }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  {% endif %}
   <p class="small muted">Powiązana seria pozwala wykryć zmianę raty (stopy) w księdze. Harmonogram liczy panel przy stałej bieżącej stopie, odsetki wg wybranego liczenia dni. „Wg wskaźnika”: WIBOR 3M — co 3 miesiące, 30/360, do grosza; POLSTR 1M — co miesiąc, dni/365, w górę do złotówki. Podaj kapitał na dzień ostatniej zapłaconej raty — wtedy pierwszy okres jest pełny. Gdy rata w banku się zmieni (nowa stawka, nadpłata), wpisz nowy kapitał, stopę i ratę.</p>
   <p class="actions-row">
     <button type="submit">{{ "Zapisz" if lo else "Dodaj kredyt" }}</button>

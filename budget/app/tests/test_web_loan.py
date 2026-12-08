@@ -295,3 +295,23 @@ async def test_calc_schedule_lists_all_rates_after_changes(client: httpx.AsyncCl
     assert no_change.count('class="row-date"') == 12 and "nadpłata" not in no_change
     assert "ostatnia 01.2100" in no_change
     assert "−" not in no_change  # bez nadpłaty rata taka sama jak w banku
+
+
+async def test_form_saves_compare_loan_and_keeps_it_on_edit(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    await client.post("/loan", data={**NEW, "name": "Stary"})
+    assert 'name="compare_loan_id"' not in (await client.get("/loan")).text
+    await client.post("/loan/1/archive")
+    page = (await client.get("/loan")).text
+    assert "Porównaj odsetki z" in page and '<option value="1">Stary</option>' in page
+    await client.post("/loan", data={**NEW, "compare_loan_id": "1"})
+    assert loan.get(service.conn, 2).compare_loan_id == 1
+    page = (await client.get("/loan?edit=2")).text
+    assert '<option value="1" selected>Stary</option>' in page
+    await client.post("/loan/2", data=NEW)  # formularz bez pola nie czyści wyboru
+    assert loan.get(service.conn, 2).compare_loan_id == 1
+    await client.post("/loan/2", data={**NEW, "compare_loan_id": "2"})
+    assert "samym sobą" in (await client.get("/loan")).text
+    await client.post("/loan/2", data={**NEW, "compare_loan_id": ""})
+    assert loan.get(service.conn, 2).compare_loan_id is None

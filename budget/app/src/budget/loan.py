@@ -60,6 +60,7 @@ class Loan:
     day_count: str = "30E360"  # klucz `DAY_COUNTS`
     round_installment: str = "0.01"  # klucz `ROUNDINGS`
     first_payment_date: date | None = None  # None = najbliższy dzień raty po `principal_date`
+    compare_loan_id: int | None = None  # poprzedni kredyt do porównania odsetek
 
     @property
     def rate(self) -> Decimal:
@@ -138,12 +139,20 @@ def _row(r: sqlite3.Row) -> Loan:
         first_payment_date=(
             date.fromisoformat(r["first_payment_date"]) if r["first_payment_date"] else None
         ),
+        compare_loan_id=r["compare_loan_id"],
     )
 
 
 def all_loans(conn: sqlite3.Connection) -> list[Loan]:
     return [
         _row(r) for r in conn.execute("SELECT * FROM loan WHERE archived_at IS NULL ORDER BY name")
+    ]
+
+
+def archived_loans(conn: sqlite3.Connection) -> list[Loan]:
+    return [
+        _row(r)
+        for r in conn.execute("SELECT * FROM loan WHERE archived_at IS NOT NULL ORDER BY name")
     ]
 
 
@@ -212,8 +221,10 @@ def save(
     day_count: str | None = None,
     round_installment: str | None = None,
     first_payment_date: str | None = None,
+    compare_loan_id: str | None = None,
 ) -> int:
-    """Nowy kredyt (`loan_id` None) albo zmiana; nowy kapitał na nowy dzień to korekta."""
+    """Nowy kredyt (`loan_id` None) albo zmiana; nowy kapitał na nowy dzień to korekta.
+    `compare_loan_id`: pusty = bez porównania, None (brak pola) = przy zmianie zostaje jak było."""
     clean = " ".join(name.split())[:40]
     if not clean:
         raise LoanError("Podaj nazwę kredytu.")
@@ -266,6 +277,16 @@ def save(
     if index == "POLSTR1M" and reset and reset.day != day:
         raise LoanError("Data zmiany oprocentowania POLSTR 1M musi wypadać w dniu raty.")
     months_default, days_default, round_default = CONVENTIONS[index]
+    compare = None
+    if compare_loan_id is None:
+        if loan_id is not None:
+            compare = get(conn, loan_id).compare_loan_id
+    elif compare_loan_id:
+        if not compare_loan_id.isdigit():
+            raise LoanError("Wybierz kredyt do porównania z listy.")
+        compare = get(conn, int(compare_loan_id)).id
+        if compare == loan_id:
+            raise LoanError("Nie można porównać kredytu z samym sobą.")
     values = (
         clean,
         str(capital),
@@ -284,6 +305,7 @@ def save(
         _choice(day_count, days_default, DAY_COUNTS, "liczenie dni"),
         _choice(round_installment, round_default, ROUNDINGS, "zaokrąglenie raty"),
         first.isoformat() if first else None,
+        compare,
     )
     try:
         if loan_id is None:
@@ -291,8 +313,8 @@ def save(
                 "INSERT INTO loan (name, principal, principal_date, reference_rate, margin,"
                 " installment_kind, last_payment_date, payment_day, installment,"
                 " rate_reset_date, reference_index, reset_months, day_count, round_installment,"
-                " first_payment_date, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " first_payment_date, compare_loan_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, now_iso()),
             ).lastrowid  # type: ignore[return-value]
         get(conn, loan_id)
@@ -300,7 +322,8 @@ def save(
             "UPDATE loan SET name = ?, principal = ?, principal_date = ?, reference_rate = ?,"
             " margin = ?, installment_kind = ?, last_payment_date = ?, payment_day = ?,"
             " installment = ?, rate_reset_date = ?, reference_index = ?, reset_months = ?,"
-            " day_count = ?, round_installment = ?, first_payment_date = ? WHERE id = ?",
+            " day_count = ?, round_installment = ?, first_payment_date = ?, compare_loan_id = ?"
+            " WHERE id = ?",
             (*values, loan_id),
         )
         return loan_id

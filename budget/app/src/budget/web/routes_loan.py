@@ -57,6 +57,7 @@ def router(panel: Panel) -> APIRouter:
             series=[s for s in S.all_series(conn, ("active",)) if s.direction == "out"],
             account=next(iter(savings.all_accounts(conn)), None),
             edit=next((lo for lo in loans if lo.id == edit), None),
+            archived=loan.archived_loans(conn),
             kinds=loan.KINDS,
             indexes=loan.INDEXES,
             reset_choices=loan.RESET_CHOICES,
@@ -93,6 +94,7 @@ def router(panel: Panel) -> APIRouter:
                     day_count=field.get("day_count"),
                     round_installment=field.get("round_installment"),
                     first_payment_date=field.get("first_payment_date"),
+                    compare_loan_id=field.get("compare_loan_id"),
                 )
                 sid = field.get("series_id", "")
                 loan.set_series(conn, saved_id, int(sid) if sid.isdigit() else None)
