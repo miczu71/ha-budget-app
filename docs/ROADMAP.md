@@ -57,7 +57,7 @@ jawne „go” przed następnym).
 | M34 | **Hero „ponad zaplanowane” + kafelek Akcje bez dopisków** — linia `fc.at_payday` w hero Do wypłaty, kafelek Akcje tylko z kwotą | rozmowa 2026-10-28 (`PLAN_M34_akcje_hero.md`); 0.68.0 |
 | M35 | **Poza planem (2026-11-03):** prognoza liczy wpływ z terminem dziś i spóźniony do 7 dni (okno 5 dni po terminie) | 0.72.1 (CHANGELOG); refaktor karencji `fa5ff0a` bez wydania |
 | M36 | **Poza planem (2026-11-04):** karta — „do spłaty” nie liczy autoryzacji bez księgowania (`PLAN_M36_card_unbooked.md`) | 0.73.2 (CHANGELOG) |
-| M37 | **Magazyn faktur za media (MPWiK, Tauron, kolejne)** — faktury spoza add-onu Zakupy: widoczne przy transakcji, nieopłacone w prognozie „Do wypłaty”, karty w dzwonku; E0 kontrakt źródła, E1 magazyn, E2 dopasowanie i ekran, E3 prognoza, E4 dzwonek | w toku od 2026-12-04 (`ROADMAP_M37.md`) |
+| M37 | **Magazyn faktur za media (MPWiK, Tauron, kolejne)** — faktury spoza add-onu Zakupy: widoczne przy transakcji, nieopłacone w prognozie „Do wypłaty”, karty w dzwonku; E0 kontrakt źródła, E1 magazyn, E2 dopasowanie i ekran, E3 prognoza, E4 dzwonek | ✅ zamknięty 2026-12-04 (0.79.0, pv_roi 0.64.0), `ROADMAP_M37.md` |
 | M38 | **Faktury ze sklepów z Gmaila** — stack `faktury-sklepy` czyta PDF-y z poczty do `faktury.json` | wydane (0.80.x), `ROADMAP_M38.md` |
 | M39 | **Dzwonek po synchronizacji** — alerty wydatków, push, przed odnowieniem, opłaty bankowe | ✅ 0.83.0 2026-12-05, `ROADMAP_M39.md` |
 | M40 | **Gwarancje i zwroty** — rejestr gwarancji z faktur, oczekiwane zwroty z parowaniem i alarmem | wydane 0.84.0 (2026-12-05), `ROADMAP_M40.md` |
