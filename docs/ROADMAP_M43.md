@@ -61,3 +61,5 @@ Repo `/config/addons/ha-budget-app` (publiczne, gałąź `main`), praca przez sk
 ## Stan
 - 2026-12-22: E1–E3 zrobione w kodzie (loan_bank.py, trasy `/loan/{id}/bank-schedule[/confirm|/cancel]`, blok na karcie), testy `test_loan_bank.py`; parser sprawdzony na prawdziwym PDF (300 rat, łańcuch sald do 0). Zostaje E4: simplify → code-review → release 0.87.0 → weryfikacja na żywo.
 - Nie robimy: `effective` nie podmienia `loan_sim`/`loan_compare` (kalkulator liczy dalej z parametrów kredytu); dni/zaokrąglenie kredytu bez zmian (korekta tylko kapitał, stawka, rata, daty).
+- 2026-12-22: ZAMKNIĘTY. 0.87.0 wydane (tag v0.87.0), zainstalowane, harmonogram zatwierdzony w panelu na żywo; konsola bez błędów. Niesprawdzone: widok mobilny.
+- Do sprawdzenia: 15.01.2027 przeliczenie POLSTR 1M (`record_reprice`) unieważni harmonogram banku (`current()` → reset > doc_date) — wtedy wgrać nowy PDF; rata w styczniu z serii = wartość z PDF-u. Prognoza `loan_sim` („Od 15.01 rata ≈ …”) liczy z parametrów kredytu, nie z PDF-u — celowo.
