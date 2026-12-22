@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.87.0
+
+**Harmonogram spłaty z banku (PDF).** Na karcie kredytu przycisk „Wgraj harmonogram z banku (PDF)” (ING). Add-on
+czyta raty, kapitał, odsetki, saldo i składkę ubezpieczenia (sprawdza sumy i łańcuch sald), pokazuje podgląd zmian
+kapitału, stawki i raty i dopiero po zatwierdzeniu zapisuje. Dopóki stopa się zgadza, harmonogram banku zastępuje
+wyliczony: kwoty serii raty i (opcjonalnej) serii ubezpieczenia na każdy miesiąc biorą się z PDF-u. Po zmianie stopy
+add-on wraca do własnego wyliczenia, aż wgrasz nowy PDF. Sam plik nie jest przechowywany.
+
 ## 0.86.1
 
 **Poprawka porównania odsetek.** Gdy porównywany (zarchiwizowany) kredyt nie ma daty zmiany oprocentowania, można ją

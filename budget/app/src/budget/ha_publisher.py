@@ -29,6 +29,7 @@ from budget import (
     inbox,
     ledger,
     loan,
+    loan_bank,
     loan_sim,
     money,
     networth,
@@ -458,7 +459,7 @@ def loan_entities(conn: sqlite3.Connection, today: date) -> list[Entity]:
     """Kapitał kredytu wg harmonogramu (M9 E2); pierwszy kredyt = `loan_principal`, kolejne z id."""
     out = []
     for n, lo in enumerate(loan.all_loans(conn)):
-        sm = loan.summary(lo, loan.schedule(lo), today)
+        sm = loan.summary(lo, loan_bank.effective(conn, lo), today)
         fc = loan_sim.forecast(conn, lo, today) or loan_sim.pending(conn, lo, today)
         out.append(
             _flex_sensor(

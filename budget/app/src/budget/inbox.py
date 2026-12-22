@@ -27,6 +27,7 @@ from budget import (
     invoices,
     ledger,
     loan,
+    loan_bank,
     loan_compare,
     loan_sim,
     money,
@@ -510,7 +511,7 @@ def loan_rate(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list
         paid = ctx.snap.members().get(lo.series_id, [])
         if not paid:
             continue
-        rows = loan.history(conn, lo) + loan.schedule(lo)
+        rows = loan.history(conn, lo) + loan_bank.effective(conn, lo)
         d = loan.drift(rows, paid[-1].day, abs(paid[-1].amount))
         if d is None:
             continue

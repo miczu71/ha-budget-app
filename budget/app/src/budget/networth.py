@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
-from budget import fx, invest, ledger, loan, money, piggy, savings, stocks, year
+from budget import fx, invest, ledger, loan, loan_bank, money, piggy, savings, stocks, year
 from budget.forecast import Forecast
 from budget.snapshot import Snapshot
 from budget.spending import month_start
@@ -228,7 +228,7 @@ def _loans(conn: sqlite3.Connection, day: date) -> list[Component]:
             lo.name,
             lo.principal
             if day < lo.principal_date
-            else loan.summary(lo, loan.schedule(lo), day).principal,
+            else loan.summary(lo, loan_bank.effective(conn, lo), day).principal,
             True,
         )
         for lo in loan.all_loans(conn)

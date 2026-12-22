@@ -418,6 +418,7 @@ def test_migration_035_keeps_existing_invoices(conn: sqlite3.Connection) -> None
         "compare_first_payment_date",
     ):  # i sprzed 041
         conn.execute(f"ALTER TABLE loan DROP COLUMN {column}")
+    conn.execute("DROP TABLE loan_bank")  # i sprzed 042
     conn.execute("PRAGMA user_version = 34")
     assert db.migrate(conn) >= 35
     (row,) = _rows(conn)

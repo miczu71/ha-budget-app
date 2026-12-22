@@ -85,6 +85,33 @@
     <div class="stat"><span class="stat-label">Oprocentowanie</span><span class="stat-value">{{ lo.rate }}%</span><span class="small muted">{{ lo.reference_rate }}% + marża {{ lo.margin }}%</span></div>
     <div class="stat"><span class="stat-label">Spłata</span><span class="stat-value">{{ sm.payoff.strftime('%m.%Y') if sm.payoff }}</span><span class="small muted">odsetki do końca: {{ sm.interest_left | money("PLN") }}</span></div>
   </div>
+  {% set bs = bank_staged.get(lo.id) %}{% set bk = bank_saved.get(lo.id) %}
+  <div id="bank-{{ lo.id }}">
+  {% if bs %}
+  {% set b, ch = bs %}
+  <form class="rule-form piggy-form" method="post" action="{{ base }}/loan/{{ lo.id }}/bank-schedule/confirm" hx-boost="false">
+    <p><strong>Harmonogram z banku z {{ b.doc_date.strftime('%d.%m.%Y') }}:</strong> {{ b.rows | length }} rat, {{ b.rows[0].day.strftime('%d.%m.%Y') }} – {{ b.rows[-1].day.strftime('%d.%m.%Y') }}, oprocentowanie {{ b.rate }}%.</p>
+    <ul class="small">
+      <li>Kapitał: {{ lo.principal | money("PLN") }} → {{ ch.principal | money("PLN") }} na {{ ch.principal_date.strftime('%d.%m.%Y') }}</li>
+      <li>Stawka referencyjna: {{ lo.reference_rate }}% → {{ ch.reference_rate }}% (marża {{ lo.margin }}%)</li>
+      <li>Rata: {{ (lo.installment or 0) | money("PLN") }} → {{ ch.installment | money("PLN") }}; ostatnia rata {{ ch.last_payment_date.strftime('%d.%m.%Y') }}</li>
+    </ul>
+    <label>Seria ubezpieczenia (opcjonalnie)
+      <select name="insurance_series_id">
+        <option value="">— bez serii —</option>{% for s in series %}
+        <option value="{{ s.id }}" {{ "selected" if bk and bk.insurance_series_id == s.id }}>{{ s.name }}</option>{% endfor %}
+      </select></label>
+    <div class="actions-row"><button class="primary">Zatwierdź harmonogram</button></div>
+  </form>
+  <form class="actions-row small" method="post" action="{{ base }}/loan/{{ lo.id }}/bank-schedule/cancel"><button class="link">Odrzuć</button></form>
+  {% else %}
+  {% if bk %}<p class="small muted">Harmonogram banku z {{ bk.doc_date.strftime('%d.%m.%Y') }}{{ " obowiązuje." if bank_current[lo.id] else " jest nieaktualny (zmieniła się stopa) — wgraj nowy." }}</p>{% endif %}
+  <form class="actions-row small" method="post" enctype="multipart/form-data" action="{{ base }}/loan/{{ lo.id }}/bank-schedule" hx-boost="false">
+    <label>Wgraj harmonogram z banku (PDF) <input type="file" name="file" accept="application/pdf,.pdf" required></label>
+    <button class="link">Wczytaj</button>
+  </form>
+  {% endif %}
+  </div>
   {% set pd = pendings[lo.id] %}{% set fc = forecasts[lo.id] %}
   {% if pd %}
   <p><strong>Od {{ pd.reset.strftime('%d.%m') }} nowe oprocentowanie {{ pd.rate }}%</strong> ({{ indexes[pd.index] }} {{ pd.wibor }}% z {{ pd.quote_day.strftime('%d.%m') }}): rata ≈ {{ pd.installment | money("PLN") }} zamiast {{ pd.current | money("PLN") }}. <a class="tap" href="{{ base }}/loan?edit={{ lo.id }}#edit-loan">Zaktualizuj kredyt</a> o nowy kapitał, stopę i ratę z banku.</p>

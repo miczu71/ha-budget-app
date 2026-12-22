@@ -690,11 +690,17 @@ Plans = Mapping[int, Mapping[date, Decimal]]
 def series_plans(conn: sqlite3.Connection) -> dict[int, dict[date, Decimal]]:
     """Harmonogramy aktywnych kredytów powiązanych z serią (M41 E3), z ratami sprzed
     automatycznych przeliczeń (M41 E3b)."""
-    return {
-        lo.series_id: {r.day.replace(day=1): r.payment for r in history(conn, lo) + schedule(lo)}
+    from budget import loan_bank  # import leniwy: loan_bank importuje ten moduł
+
+    found = {
+        lo.series_id: {
+            r.day.replace(day=1): r.payment
+            for r in history(conn, lo) + loan_bank.effective(conn, lo)
+        }
         for lo in all_loans(conn)
         if lo.series_id is not None
     }
+    return {**found, **loan_bank.plans(conn)}
 
 
 def with_month_amount(s: Series, plans: Plans, month: date) -> Series:

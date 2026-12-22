@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 
-from budget import loan, loan_compare, loan_sim, money, rate_history, savings
+from budget import loan, loan_bank, loan_compare, loan_sim, money, rate_history, savings
 from budget.ledger import transaction
 from budget.loan import Scenario
 from budget.recurring import series as S
@@ -17,6 +19,7 @@ from budget.web import charts
 from budget.web.common import Panel
 
 ZERO = money.ZERO
+MAX_PDF = 5 * 1024 * 1024
 
 
 def router(panel: Panel) -> APIRouter:
@@ -41,7 +44,7 @@ def router(panel: Panel) -> APIRouter:
     async def loan_page(request: Request, edit: int | None = None) -> HTMLResponse:
         loans = loan.all_loans(conn)
         today = panel.service.now().date()
-        schedules = {lo.id: loan.schedule(lo) for lo in loans}
+        schedules = {lo.id: loan_bank.effective(conn, lo) for lo in loans}
         comparisons = {lo.id: loan_compare.compare(conn, lo, today) for lo in loans}
         return panel.render(
             request,
@@ -61,6 +64,13 @@ def router(panel: Panel) -> APIRouter:
             repriced={lo.id: next(reversed(loan.reprices(conn, lo.id)), None) for lo in loans},
             next_reprices={lo.id: loan_sim.next_reprice(lo, today) for lo in loans},
             rate_alert_pp=panel.service.settings.loan_rate_alert_pp,
+            bank_staged={
+                lo.id: (b, loan_bank.changes(lo, b, today))
+                for lo in loans
+                if (b := loan_bank.staged(conn, lo.id))
+            },
+            bank_saved={lo.id: loan_bank.saved(conn, lo.id) for lo in loans},
+            bank_current={lo.id: loan_bank.current(conn, lo) is not None for lo in loans},
             rows=[
                 (lo, loan.summary(lo, schedules[lo.id], today), schedules[lo.id]) for lo in loans
             ],
@@ -123,6 +133,44 @@ def router(panel: Panel) -> APIRouter:
     async def change(request: Request, loan_id: int) -> Response:
         return await save(request, loan_id)
 
+    @r.post("/loan/{loan_id}/bank-schedule")
+    async def bank_upload(request: Request, loan_id: int, file: UploadFile) -> Response:
+        """PDF z harmonogramem banku: odczyt i podgląd; zapis dopiero po zatwierdzeniu."""
+        data = await file.read(MAX_PDF + 1)
+        try:
+            if len(data) > MAX_PDF:
+                raise loan.LoanError("Plik jest za duży na harmonogram (limit 5 MB).")
+            loan_bank.stage(
+                conn, loan_id, loan_bank.parse(await asyncio.to_thread(loan_bank.pdf_text, data))
+            )
+        except loan.LoanError as exc:
+            return panel.redirect(request, "/loan", str(exc), "error")
+        return panel.redirect(
+            request, f"/loan#bank-{loan_id}", "Odczytano harmonogram — sprawdź i zatwierdź."
+        )
+
+    @r.post("/loan/{loan_id}/bank-schedule/confirm")
+    async def bank_confirm(request: Request, loan_id: int) -> Response:
+        form = await request.form()
+        sid = str(form.get("insurance_series_id", ""))
+        try:
+            bank = loan_bank.staged(conn, loan_id)
+            if bank is None:
+                raise loan.LoanError("Nie ma odczytanego harmonogramu do zatwierdzenia.")
+            series_id = int(sid) if re.fullmatch("[0-9]{1,18}", sid) else None
+            if series_id is not None and S.get(conn, series_id).direction != "out":
+                raise loan.LoanError("Ubezpieczenie to seria wydatkowa.")
+            with transaction(conn):
+                loan_bank.apply(conn, loan_id, bank, series_id, panel.service.now().date())
+        except (loan.LoanError, S.SeriesError) as exc:
+            return panel.redirect(request, "/loan", str(exc), "error")
+        return panel.redirect(request, "/loan", "Zapisano harmonogram z banku.")
+
+    @r.post("/loan/{loan_id}/bank-schedule/cancel")
+    async def bank_cancel(request: Request, loan_id: int) -> Response:
+        loan_bank.discard(conn, loan_id)
+        return panel.redirect(request, "/loan", "Odrzucono odczytany harmonogram.")
+
     @r.post("/loan/{loan_id}/compare-reset")
     async def compare_reset(request: Request, loan_id: int) -> Response:
         form = await request.form()
@@ -144,7 +192,7 @@ def router(panel: Panel) -> APIRouter:
         try:
             lo = loan.get(conn, loan_id)
             today = panel.service.now().date()
-            principal = loan.summary(lo, loan.schedule(lo), today).principal
+            principal = loan.summary(lo, loan_bank.effective(conn, lo), today).principal
             variant = q.get("variant", "shorten")
             if variant not in ("shorten", "lower"):
                 raise loan.LoanError("Wybierz wariant: skrócenie okresu albo niższa rata.")

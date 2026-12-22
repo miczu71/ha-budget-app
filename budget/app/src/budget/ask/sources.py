@@ -21,6 +21,7 @@ from budget import (
     forecast,
     invest,
     loan,
+    loan_bank,
     loan_sim,
     networth,
     piggy,
@@ -371,7 +372,7 @@ def _loan(c: Ctx) -> SourceResult:
         res.note = "Brak kredytów w panelu."
         return res
     for i, lo in enumerate(loans, 1):
-        s = loan.summary(lo, loan.schedule(lo), c.today)
+        s = loan.summary(lo, loan_bank.effective(c.conn, lo), c.today)
         parts = [
             f"kapitał {pl(s.principal, 'PLN')}",
             f"najbliższa rata {pl(s.installment, 'PLN')}",
