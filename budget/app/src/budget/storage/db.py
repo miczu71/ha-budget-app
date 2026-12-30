@@ -74,6 +74,7 @@ def _backup(conn: sqlite3.Connection, path: Path, version: int) -> None:
     target = path.with_name(f"{path.name}.pre-{version:03}")
     tmp = target.with_name(f"{target.name}.tmp")  # przerwana kopia nie udaje dobrej
     try:
+        tmp.unlink(missing_ok=True)  # resztka po przerwanym starcie
         tmp.touch(mode=0o600)
         tmp.chmod(0o600)
         with closing(sqlite3.connect(tmp)) as copy:

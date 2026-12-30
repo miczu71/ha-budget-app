@@ -162,3 +162,16 @@ def test_failed_backup_stops_migration(tmp_path: Path, monkeypatch: pytest.Monke
     conn = sqlite3.connect(path)
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
     conn.close()
+
+
+def test_leftover_tmp_copy_does_not_block_migration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ucięta kopia po przerwanym starcie nie może zatrzymać następnej migracji."""
+    path = tmp_path / "budget.db"
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(1))
+    db.connect(path).close()
+    (tmp_path / "budget.db.pre-002.tmp").write_bytes(b"ucieta kopia" * 100)
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(2))
+    db.connect(path).close()
+    assert (tmp_path / "budget.db.pre-002").exists()
