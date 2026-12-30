@@ -58,7 +58,9 @@ zielone. Na żywo: add-on 0.88.0, tabela źródeł aktualna (blogi „brak odczy
 i Traceback. 390 px sprawdzone lokalnie na kopii księgi; otwarcie kopii w sqlite pokrywa test.
 Roadmapa zamknięta.
 
-Po code-review nieruszone: kwoty w CSV mają kropkę dziesiętną; ochrona przed formułą w CSV nie obejmuje
+0.88.1 (2026-12-30): kwoty w CSV z przecinkiem dziesiętnym.
+
+Po code-review nieruszone: ochrona przed formułą w CSV nie obejmuje
 otwarcia z przecinkiem jako separatorem; wiersz banku może być „aktualne” przy niepełnym oknie transakcji
 (pokazuje to karta ręcznej synchronizacji); `last_success` i `consecutive_failures` są globalne; po
 odświeżeniu pojedynczej części ekran Inwestycje nie przesuwa godziny pobrania.
