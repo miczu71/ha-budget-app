@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.88.0
+
+**Zdrowie danych (audyt, etap 5).**
+
+- Status: tabela źródeł (banki, notowania, NBP, obligacje, rankingi, blogi, regulaminy) z datą ostatniego
+  udanego odczytu, stanem i przyciskiem „odśwież” przy każdym.
+- Dzwonek: jedna karta dla źródła bez udanego odczytu od ponad 3 dni. Usunięta karta wraca przy nowej awarii.
+- Status: kopia bazy i eksport transakcji CSV do pobrania (oba pliki zawierają dane finansowe).
+- Uzgodnienia sald: jedna linia na konto, pozostałe sekcje zwinięte.
+- Czat odpowiada na pytania o stan danych.
+- Odświeżenie jednego banku nie kasuje ostrzeżenia o niepełnej synchronizacji innego.
+
+Encji i usług HA to wydanie nie zmienia.
+
 ## 0.87.5
 
 **Drobiazgi (audyt, etap 4).**
