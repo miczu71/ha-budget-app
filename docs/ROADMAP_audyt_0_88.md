@@ -4,13 +4,18 @@ Audyt 2026-12-30, zakres zatwierdzony: wszystkie poprawki w 4 wydaniach, potem j
 
 | Etap | Wydanie | Cel | Budżet | Stan |
 |---|---|---|---|---|
-| E1 | 0.87.2 | liczby i push podsumowania | ok. 45 min | ⏳ |
+| E1 | 0.87.2 | liczby i push podsumowania | ok. 45 min | ✅ |
 | E2 | 0.87.3 | źródła i zadania w tle | ok. 45 min | ⬜ |
 | E3 | 0.87.4 | kopie i bezpieczeństwo | ok. 30 min | ⬜ |
 | E4 | 0.87.5 | drobiazgi | ok. 30 min | ⬜ |
 | E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | ⬜ |
 
-Stan 2026-12-30: plan w repo (`d122b9f`), następny krok E1; testy na starcie 2443/2443.
+Stan 2026-12-30: **E1 wydane jako 0.87.2** (`79dceb5`, CI zielone, na żywo sprawdzone /year, /invest,
+/loan, /budget, stopka; logi bez ERROR), testy 2465/2465. Następny krok: **E2**.
+
+Znane, świadomie nieruszone po E1: tygodniowe podsumowanie (`summary.upcoming`) nie wymienia zaległych
+z poprzedniego miesiąca; stara seria o tych samych warunkach co nowa (z `start_month`) może zniknąć
+z minionych miesięcy; trwały błąd usługi powiadomień ponawia się tylko do północy.
 
 Rollback każdego etapu: kopia add-onu z aktualizacji (`backup=true`) i `git revert` commitów etapu.
 
