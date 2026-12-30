@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -64,7 +64,8 @@ def migrate(conn: sqlite3.Connection) -> int:
             conn.execute(f"PRAGMA user_version = {version}")
             conn.execute("COMMIT")
         except sqlite3.Error as exc:
-            conn.execute("ROLLBACK")
+            if conn.in_transaction:  # część błędów SQLite sama wycofuje transakcję
+                conn.execute("ROLLBACK")
             raise MigrationError(f"migracja {name} nie powiodła się: {exc}") from exc
     return schema_version(conn)
 
@@ -81,8 +82,13 @@ def _backup(conn: sqlite3.Connection, path: Path, version: int) -> None:
             conn.backup(copy)
         tmp.replace(target)
     except (OSError, sqlite3.Error) as exc:
+        with suppress(OSError):  # ucięta kopia nie zajmuje dysku; liczy się pierwszy błąd
+            tmp.unlink()
         raise MigrationError(f"nie udała się kopia bazy przed migracją: {exc}") from exc
-    for old in sorted(path.parent.glob(f"{path.name}.pre-[0-9][0-9][0-9]"))[:-KEEP_BACKUPS]:
+    # wg czasu, nie numeru: po przywróceniu starszej bazy wyższe numery są starsze
+    others = [p for p in path.parent.glob(f"{path.name}.pre-[0-9][0-9][0-9]") if p != target]
+    others.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
+    for old in others[: -(KEEP_BACKUPS - 1)]:
         old.unlink()
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from importlib.metadata import version
 from pathlib import Path
 
 import yaml
@@ -66,13 +67,10 @@ def test_backup_is_cold() -> None:
     assert CONFIG["backup"] == "cold"
 
 
-def test_requirements_match_lock() -> None:
-    """Obraz ma dostać te same wersje, które są w uv.lock."""
-    lock = tomllib.loads((ADDON / "app" / "uv.lock").read_text(encoding="utf-8"))
-    locked = {p["name"]: p["version"] for p in lock["package"]}
+def test_tested_versions_match_image() -> None:
+    """Testy mają biec na wersjach, które trafiają do obrazu (CI instaluje requirements.txt)."""
     requirements = (ADDON / "requirements.txt").read_text(encoding="utf-8")
     pinned = dict(
         line.split("==") for line in requirements.splitlines() if line and not line.startswith("#")
     )
-    assert pinned == {name: locked[name.lower()] for name in pinned}
-    assert locked["budget"] == __version__
+    assert pinned == {name: version(name) for name in pinned}

@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 
@@ -175,3 +176,47 @@ def test_leftover_tmp_copy_does_not_block_migration(
     monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(2))
     db.connect(path).close()
     assert (tmp_path / "budget.db.pre-002").exists()
+
+
+def test_backup_survives_higher_numbered_leftovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Po przywróceniu starszej bazy kopie o wyższych numerach nie wypierają świeżej."""
+    path = tmp_path / "budget.db"
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(1))
+    db.connect(path).close()
+    for n in (40, 41, 42):
+        old = tmp_path / f"budget.db.pre-{n:03}"
+        old.write_bytes(b"x")
+        os.utime(old, (n, n))
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(2))
+    db.connect(path).close()
+    copies = sorted(p.name for p in tmp_path.glob("budget.db.pre-*"))
+    assert copies == ["budget.db.pre-002", "budget.db.pre-041", "budget.db.pre-042"]
+
+
+def test_failed_backup_leaves_no_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "budget.db"
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(1))
+    db.connect(path).close()
+    (tmp_path / "budget.db.pre-002").mkdir()  # podmiana na gotową kopię się nie uda
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(2))
+    with pytest.raises(db.MigrationError):
+        db.connect(path)
+    assert not (tmp_path / "budget.db.pre-002.tmp").exists()
+
+
+def test_migration_error_survives_auto_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SQLite po części błędów sam wycofuje transakcję — przyczyna nie może zginąć."""
+    conn = sqlite3.connect(":memory:", isolation_level=None)
+    bad = [
+        (
+            1,
+            "001_bad.sql",
+            "CREATE TABLE a (x UNIQUE);\nINSERT INTO a VALUES (1);\n"
+            "INSERT OR ROLLBACK INTO a VALUES (1);\n",
+        )
+    ]
+    monkeypatch.setattr(db, "migrations", lambda: bad)
+    with pytest.raises(db.MigrationError, match="001_bad"):
+        db.migrate(conn)

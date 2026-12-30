@@ -51,4 +51,4 @@ def setup_logging(level: str = "info") -> None:
     # httpx loguje pełne URL-e na INFO — przy debugowaniu też przechodzą przez filtr
     logging.getLogger("httpx").setLevel(logging.WARNING)
     # DEBUG w `websockets` wypisuje ramki, w tym początek i koniec tokenu Supervisora
-    logging.getLogger("websockets").setLevel(logging.INFO)
+    logging.getLogger("websockets").setLevel(max(root.level, logging.INFO))

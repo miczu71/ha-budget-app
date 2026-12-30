@@ -70,3 +70,9 @@ def test_websockets_never_logs_frames() -> None:
     """DEBUG w `websockets` wypisuje ramki, w tym początek i koniec tokenu."""
     setup_logging("debug")
     assert not logging.getLogger("websockets.client").isEnabledFor(logging.DEBUG)
+
+
+@pytest.mark.usefixtures("root_logger")
+def test_websockets_respects_higher_level() -> None:
+    setup_logging("error")
+    assert not logging.getLogger("websockets.client").isEnabledFor(logging.INFO)
