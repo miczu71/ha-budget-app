@@ -10,6 +10,8 @@ Audyt 2026-12-30, zakres zatwierdzony: wszystkie poprawki w 4 wydaniach, potem j
 | E4 | 0.87.5 | drobiazgi | ok. 30 min | ⬜ |
 | E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | ⬜ |
 
+Stan 2026-12-30: plan w repo (`d122b9f`), następny krok E1; testy na starcie 2443/2443.
+
 Rollback każdego etapu: kopia add-onu z aktualizacji (`backup=true`) i `git revert` commitów etapu.
 
 Repo `/config/addons/ha-budget-app`; ścieżki niżej względem `budget/app/src/budget/`.
