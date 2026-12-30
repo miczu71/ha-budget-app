@@ -39,6 +39,7 @@ from decimal import ROUND_CEILING, Decimal
 from budget import loan, money
 from budget.categorize import taxonomy
 from budget.categorize.taxonomy import Category
+from budget.recurring import schedule
 from budget.recurring import series as S
 from budget.recurring.series import Series
 from budget.snapshot import Snapshot
@@ -270,18 +271,31 @@ def first_month(conn: sqlite3.Connection) -> date | None:
 
 def pool_series(snap: Snapshot, month: date | None = None) -> Pool:
     """Aktywne serie wydatkowe liczone w puli (reguła: ostatnia transakcja nie z grup poza pulą).
-    Z `month`: bez serii zaczynających się później, raty kredytu kwotą z harmonogramu miesiąca;
-    bez niego (potrzebne samo `skip`) wszystkie aktywne."""
+    Z `month`: bez serii zaczynających się później, raty kredytu kwotą z harmonogramu miesiąca
+    i z seriami, które w tym miesiącu jeszcze działały, a zakończono je później; bez niego
+    (potrzebne samo `skip`) wszystkie aktywne."""
     live = [s for s in S.all_series(snap.conn, ("active",)) if s.direction == "out"]
     plans: loan.Plans = {}
+    revived: dict[int, list[S.Candidate]] = {}
     if month is not None:
         month = month_start(month)
         live = [s for s in live if not s.start_month or s.start_month <= month]
         plans = snap.series_plans()
+        after = add_months(month, 1)
+        for s, txns, until in _ended(snap):
+            since = add_months(month, -schedule.STEP[s.cadence])
+            if (
+                s.direction == "out"
+                and until >= after
+                and (not s.start_month or s.start_month <= month)
+                and any(since <= t.day < after for t in txns)
+            ):
+                live.append(s)
+                revived[s.id] = txns
     pool = Pool(piggy_ids=snap.piggy_ids())
     if not live:
         return pool
-    members = snap.members()
+    members = {**snap.members(), **revived}
     groups = {i: c.flex_group for i, c in taxonomy.leaves(snap.conn).items()}
     for s in live:
         txns = members.get(s.id, [])
@@ -310,16 +324,23 @@ def _history(
     return out
 
 
-def _ended_ids(snap: Snapshot) -> set[int]:
-    """Transakcje serii zakończonych, z datą do dnia zakończenia włącznie. Dopasowanie tylko na
-    tym, czego nie wzięły serie aktywne."""
+def _ended(snap: Snapshot) -> list[tuple[S.Series, list[S.Candidate], date]]:
+    """Serie zakończone: transakcje do dnia zakończenia włącznie i ten dzień. Dopasowanie tylko
+    na tym, czego nie wzięły serie aktywne."""
     ended = S.all_series(snap.conn, ("ended",))
     if not ended:
-        return set()
+        return []
     taken = S.covered_ids(snap.members())
     found = S.assign(ended, [t for t in snap.candidates() if t.id not in taken])
-    until = {s.id: date.fromisoformat((s.decided_at or s.created_at)[:10]) for s in ended}
-    return {t.id for sid, txns in found.items() for t in txns if t.day <= until[sid]}
+    out = []
+    for s in ended:
+        until = date.fromisoformat((s.decided_at or s.created_at)[:10])
+        out.append((s, [t for t in found.get(s.id, []) if t.day <= until], until))
+    return out
+
+
+def ended_ids(snap: Snapshot) -> set[int]:
+    return {t.id for _, txns, _ in _ended(snap) for t in txns}
 
 
 def flexible_leaves(conn: sqlite3.Connection) -> list[Category]:
@@ -421,7 +442,7 @@ def auto_budget(
         pool = pool_series(snap, start)
     if history is None:
         history = _history(conn, start, pool.skip)
-    ended = _ended_ids(snap)
+    ended = ended_ids(snap)
     fixed_history = _history(conn, start, pool.skip | ended) if ended else history
     fixed_lines = _medians(conn, fixed_history, {"fixed"}, include=True)
     out = AutoBudget(

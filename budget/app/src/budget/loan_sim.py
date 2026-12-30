@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
-from budget import loan, money, savings, wibor
+from budget import loan, loan_bank, money, savings, wibor
 from budget.ledger import transaction
 from budget.loan import Installment, Loan, Scenario
 from budget.spending import add_months, shift_months
@@ -114,7 +114,7 @@ class Forecast:
     final: bool  # dzień ustalenia stawki już minął — to nie prognoza, tylko stawka banku
     rate: Decimal  # oprocentowanie po zmianie, % rocznie
     installment: Decimal  # pierwsza rata po zmianie
-    current: Decimal  # rata przed zmianą
+    current: Decimal  # ta sama rata po dotychczasowej stopie
     index: str  # klucz `loan.INDEXES`
 
     @property
@@ -127,7 +127,12 @@ class Forecast:
 
 
 def _after_reset(
-    lo: Loan, today: date, quote: tuple[date, Decimal], reset: date, final: bool
+    conn: sqlite3.Connection,
+    lo: Loan,
+    today: date,
+    quote: tuple[date, Decimal],
+    reset: date,
+    final: bool,
 ) -> Forecast | None:
     """Raty kredytu przy nowej stawce od `reset`; None, gdy kredyt jest już spłacony."""
     balance, prev, seed = _start(lo, today)
@@ -139,9 +144,11 @@ def _after_reset(
     new = next((r for i, r in enumerate(rows) if (starts[i] if starts else r.day) >= reset), None)
     if new is None:
         return None
+    # punkt odniesienia: ta sama rata po starej stopie, z harmonogramu banku, gdy obowiązuje
+    old = {r.day.replace(day=1): r.payment for r in [*before, *loan_bank.effective(conn, lo)]}
     return Forecast(
         reset, quote[1], quote[0], final, loan.trim_rate(lo.rate + quote[1] - lo.reference_rate),
-        new.payment, before[0].payment, lo.reference_index,
+        new.payment, old[new.day.replace(day=1)], lo.reference_index,
     )  # fmt: skip
 
 
@@ -184,7 +191,7 @@ def pending(conn: sqlite3.Connection, lo: Loan, today: date) -> Forecast | None:
     quote = _fixed(conn, lo.reference_index, reset, today)
     if quote is None or quote[1] == lo.reference_rate or lo.principal_date >= reset:
         return None
-    return _after_reset(lo, today, quote, reset, True)
+    return _after_reset(conn, lo, today, quote, reset, True)
 
 
 def due_resets(lo: Loan, today: date) -> list[date]:
@@ -411,7 +418,9 @@ def forecast(conn: sqlite3.Connection, lo: Loan, today: date) -> Forecast | None
     reset = reset_dates(lo, today)[1]
     fixed = _fixed(conn, lo.reference_index, reset, today)
     quote = fixed or wibor.at(conn, lo.reference_index, today)
-    return _after_reset(lo, today, quote, reset, fixed is not None) if quote else None
+    if quote is None:
+        return None
+    return _after_reset(conn, lo, today, quote, reset, fixed is not None)
 
 
 def _grow(

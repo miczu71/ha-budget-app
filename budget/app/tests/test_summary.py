@@ -8,10 +8,12 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
 from budget import calendar_ics, flex, summary
 from budget.categorize import engine
+from budget.ha_client import HAError
 from budget.service import Service
 from budget.settings import Settings
 from budget.snapshot import Snapshot
@@ -363,3 +365,47 @@ def test_settings_validate_new_options() -> None:
         Settings(summary_notify_service="mobile_app_x")
     with pytest.raises(ValueError):
         Settings(calendar_entity="sensor.x")
+
+
+class FlakyHA(FakeHA):
+    """Pierwsza wysyłka kończy się błędem `error`, następne przechodzą."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error: Exception | None = error
+
+    async def notify(self, service: str, title: str, message: str, data: Any = None) -> None:
+        if self.error:
+            error, self.error = self.error, None
+            raise error
+        await super().notify(service, title, message, data)
+
+
+def _timeout() -> HAError:
+    error = HAError("POST: ReadTimeout")
+    error.__cause__ = httpx.ReadTimeout("t")
+    return error
+
+
+async def test_failed_summary_does_not_block_the_rest_and_is_retried(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FlakyHA(HAError("500", status=500))
+    _with_target(service, ha)
+    # poniedziałek 1.02: miesięczne i tygodniowe
+    monkeypatch.setattr(service, "now", lambda: datetime(2027, 2, 1, 7, 0, 5, tzinfo=WAW))
+    await service.send_due_summaries()
+    assert [s[1].split()[2] for s in ha.sent] == ["tydzień"] and service.summary_retry
+    await service.send_due_summaries()
+    assert len(ha.sent) == 2 and not service.summary_retry
+
+
+async def test_read_timeout_counts_as_sent(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ha = FlakyHA(_timeout())
+    _with_target(service, ha)
+    monkeypatch.setattr(service, "now", lambda: datetime(2026, 10, 12, 7, 0, 5, tzinfo=WAW))
+    await service.send_due_summaries()
+    await service.send_due_summaries()
+    assert ha.sent == [] and not service.summary_retry

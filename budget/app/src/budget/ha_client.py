@@ -21,6 +21,11 @@ class HAError(Exception):
         super().__init__(message)
         self.status = status
 
+    @property
+    def timed_out(self) -> bool:
+        """Brak odpowiedzi w czasie — HA zwykle już przyjął żądanie."""
+        return isinstance(self.__cause__, httpx.ReadTimeout)
+
 
 class HAClient:
     def __init__(

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from budget import card, flex, forecast, ha_publisher, inbox
+from budget import card, flex, forecast, ha_publisher, inbox, year
 from budget.categorize import engine
 from budget.recurring import schedule as sch
 from budget.snapshot import Snapshot
@@ -690,14 +690,18 @@ def test_held_takes_due_outflows_that_fit_in_pending() -> None:
         due(5, TODAY, "10", "out", sch.PAID),
         due(6, TODAY, "10", "in"),
     ]
-    assert forecast.held(dues, Decimal("5500"), TODAY) == frozenset({1, 2})
+    assert forecast.held(dues, Decimal("5500"), TODAY) == frozenset(
+        {(1, date(2026, 10, 2)), (2, TODAY)}
+    )
     assert forecast.held(dues, Decimal("200"), TODAY) == frozenset()
     assert forecast.held(dues, Decimal(0), TODAY) == frozenset()
 
 
 def test_project_held_series_costs_nothing() -> None:
     dues = [due(1, TODAY, "5000", "out"), due(2, date(2026, 10, 10), "9000", "in")]
-    p = forecast.project(free_now=Decimal(2000), today=TODAY, dues=dues, held=frozenset({1}))
+    p = forecast.project(
+        free_now=Decimal(2000), today=TODAY, dues=dues, held=frozenset({(1, TODAY)})
+    )
     assert p.outflows == [] and p.at_payday == Decimal(2000)
     assert p.events[0].held and p.events[0].amount == 0 and not p.events[0].covered
 
@@ -843,3 +847,71 @@ def test_read_balances_fetched_at_is_the_oldest_snapshot_used(
     snapshot(conn, 2, "ITAV", "9970.00", "2026-10-03T08:00:00+02:00")
     b = forecast.read_balances(conn)
     assert b is not None and b.fetched_at == "2026-10-03T08:00:00+02:00"
+
+
+# --- zaległe z końca poprzedniego miesiąca ------------------------------------------------------
+
+
+def late_month_serie(c: sqlite3.Connection, direction: str = "out", paid: str = "") -> int:
+    """Seria z terminem 28., zapłacona w październiku i listopadzie (i `paid`, gdy podane)."""
+    sid = serie(c, "media", "300.00", direction=direction)
+    c.execute("UPDATE series SET anchor_day = 28 WHERE id = ?", (sid,))
+    sign, kind = ("-", "transfer_out") if direction == "out" else ("", "transfer_in")
+    for day in ["2026-10-28", "2026-11-28", *([paid] if paid else [])]:
+        add(c, f"{sign}300.00", kind, f"media {day}", "ODBIORCA media", day=day)
+    engine.recategorize(c)
+    return sid
+
+
+@pytest.mark.parametrize(
+    ("today", "status"),
+    [
+        (date(2027, 1, 2), sch.EXPECTED),  # do 5 dni po terminie 28.12
+        (date(2027, 1, 9), sch.LATE),
+        (date(2027, 1, 13), None),  # dalej niż 15 dni: uznajemy, że nie przyjdzie
+    ],
+)
+def test_unpaid_due_of_previous_month_is_carried(
+    conn: sqlite3.Connection, today: date, status: str | None
+) -> None:
+    late_month_serie(conn)
+    got = sch.carried(Snapshot(conn), today)
+    assert [(d.due, d.status) for d in got] == ([(date(2026, 12, 28), status)] if status else [])
+
+
+def test_paid_previous_due_and_brand_new_series_are_not_carried(
+    conn: sqlite3.Connection,
+) -> None:
+    late_month_serie(conn, paid="2027-01-02")  # zapłacone już w styczniu
+    serie(conn, "spozywcze", "50.00")  # bez żadnej płatności
+    assert sch.carried(Snapshot(conn), date(2027, 1, 3)) == []
+
+
+def test_carried_due_reaches_payday_and_year_forecasts(conn: sqlite3.Connection) -> None:
+    sid = late_month_serie(conn)
+    snapshot(conn, 1, "ITAV", "5000.00", "2027-01-02T08:00:00+01:00")
+    today = date(2027, 1, 2)
+    snap = Snapshot(conn)
+    f = forecast.for_today(snap, today, datetime(2027, 1, 2, 12, tzinfo=WAW))
+    assert f is not None
+    assert date(2026, 12, 28) in [d.due for d in f.outflows if d.series.id == sid]
+    p = year.build(snap, today)
+    assert p is not None
+    assert p.months[0].series_out == Decimal("600.00")  # 28.12 zaległe + 28.01
+
+
+def test_held_carried_due_does_not_zero_the_next_one() -> None:
+    early = due(1, date(2026, 9, 30), "300", "out", sch.LATE)
+    later = due(1, date(2026, 10, 20), "300", "out")
+    p = forecast.project(
+        free_now=Decimal("1000"), today=TODAY, dues=[early, later], held=frozenset({(1, early.due)})
+    )
+    assert [(e.held, e.amount) for e in p.events] == [(True, 0), (False, Decimal("-300"))]
+
+
+def test_held_both_dues_of_a_series_when_pending_covers_both() -> None:
+    early = due(1, date(2026, 9, 30), "300", "out", sch.LATE)
+    later = due(1, date(2026, 10, 2), "300", "out")
+    held = forecast.held([early, later], Decimal("600"), date(2026, 10, 5))
+    p = forecast.project(free_now=Decimal("1000"), today=TODAY, dues=[early, later], held=held)
+    assert [(e.held, e.amount) for e in p.events] == [(True, 0), (True, 0)]

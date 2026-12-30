@@ -449,3 +449,18 @@ async def test_status_year_eval_card_shows_components(service: Service) -> None:
     db.kv_set(service.conn, year.BACKTEST_KEY, old)
     async with _client(service) as client:
         assert "w tym sezon" not in (await client.get("/status")).text
+
+
+def test_ended_series_does_not_return_as_seasonal(conn: sqlite3.Connection) -> None:
+    """Zakończona seria (stary kredyt) nie jest wydatkiem „rocznym bez serii” za rok."""
+    seeded(conn)
+    sid = serie(conn, "ubezpieczenia", "600.00", cadence="Y")
+    conn.execute(
+        "UPDATE series SET status = 'ended', decided_at = '2026-01-10T12:00:00+00:00' WHERE id = ?",
+        (sid,),
+    )
+    snap = Snapshot(conn)
+    assert year.history(snap, TODAY).seasonal[date(2026, 12, 1)] == D("0.00")
+    assert year.unseried(snap, TODAY) == []
+    feb = year.backtest(snap, date(2026, 3, 10), "now")["months"]
+    assert all(r["actual_seasonal"] == "0.00" for r in feb)  # type: ignore[attr-defined]

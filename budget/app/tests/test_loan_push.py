@@ -400,3 +400,12 @@ async def test_wibor_loan_page_has_no_push_text(service: Service) -> None:
     async with _client(service) as client:
         page = (await client.get("/loan")).text
     assert "Powiadomienia na telefon" not in page
+
+
+async def test_loop_retries_hourly_after_a_failed_summary(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service.summary_retry = True
+    times = [datetime(2026, 2, 21, 7, tzinfo=WAW), datetime(2026, 2, 21, 8, tzinfo=WAW)]
+    _, waits = await run_loop(service, monkeypatch, times)
+    assert waits[0] == 3600

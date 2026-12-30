@@ -104,6 +104,7 @@ class Service:
         self.notifier = notifications.Notifier(ha, notify_service=settings.notify_service)
         self.lock = asyncio.Lock()
         self.last_result: SyncResult | None = None
+        self.summary_retry = False
         self.ai_lock = asyncio.Lock()
         self.push_lock = asyncio.Lock()
         self._ai_task: asyncio.Task[None] | None = None
@@ -425,7 +426,7 @@ class Service:
                 await self.ha.notify(target, item.title, item.detail, data)
             except HAError as exc:
                 log.warning("%s do %s: %s", what, target, exc)
-                if isinstance(exc.__cause__, httpx.ReadTimeout):
+                if exc.timed_out:
                     mark()
                     break
                 self._push_error(target)
@@ -436,7 +437,10 @@ class Service:
             self._push_error(None)
 
     async def send_due_summaries(self) -> None:
-        """Jeden przebieg `summaries` — nigdy nie rzuca."""
+        """Jeden przebieg `summaries` — nigdy nie rzuca. Nieudana wiadomość nie zatrzymuje
+        pozostałych i ustawia `summary_retry` (ponowienie za godzinę); po przekroczeniu czasu
+        odpowiedzi HA zwykle już ją przyjął, więc nie ma ponowienia."""
+        self.summary_retry = False
         if not self.settings.summary_notify_service or not self.ha.available:
             return
         try:
@@ -448,10 +452,17 @@ class Service:
                     self.settings.loan_rate_alert_pp,
                 )
             for msg in due:
-                await self.send_summary(msg)
+                try:
+                    await self.send_summary(msg)
+                except ServiceError as exc:
+                    log.warning("Podsumowanie %s niewysłane: %s", msg.kind, exc)
+                    error = exc.__cause__
+                    if not (isinstance(error, HAError) and error.timed_out):
+                        self.summary_retry = True
+                        if isinstance(error, HAError) and error.status is None:
+                            break  # HA nieosiągalne
+                        continue
                 summary.mark_sent(self.conn, msg)
-        except ServiceError as exc:
-            log.warning("Podsumowanie niewysłane: %s", exc)
         except Exception:
             log.exception("Błąd podsumowania")
 
@@ -573,7 +584,8 @@ class Service:
 
     async def summaries(self) -> None:
         """Podsumowania o `summary.SEND_AT`; zaległe z dzisiaj zaraz po starcie. Gdy zmiana stopy
-        kredytu czeka na notowanie, dochodzą godzinne obiegi z samym notowaniem i pushami."""
+        kredytu czeka na notowanie albo wysyłka się nie udała, dochodzą godzinne obiegi z samym
+        notowaniem i pushami."""
         morning: datetime | None = None  # pora następnego pełnego obiegu
         while True:
             now = self.now()
@@ -591,7 +603,7 @@ class Service:
                 await self.watch_rate_history()  # po pushach: pierwsze dociąganie trwa ok. 2 min
             assert morning is not None
             wait = morning.timestamp() - self.now().timestamp()
-            if self.awaiting_rate():
+            if self.summary_retry or self.awaiting_rate():
                 wait = min(wait, RATE_RETRY)
             await asyncio.sleep(max(wait, 1))
 

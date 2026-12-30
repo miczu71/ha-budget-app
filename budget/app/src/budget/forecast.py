@@ -309,11 +309,14 @@ def _held_dues(
     return out, left
 
 
-def held(dues: Sequence[schedule.Due], pending: Decimal, as_of: date) -> frozenset[int]:
-    """Serie wydatkowe, które bank już zdjął z dostępnego salda, a jeszcze ich nie zaksięgował:
+def held(
+    dues: Sequence[schedule.Due], pending: Decimal, as_of: date
+) -> frozenset[tuple[int, date | None]]:
+    """Terminy wydatkowe (seria, termin), które bank już zdjął z dostępnego salda, a jeszcze
+    ich nie zaksięgował:
     termin nie później niż w dniu migawki, a kwota mieści się w `pending` (ITBD − ITAV, reszta
     to autoryzacje kartą). Kolejno wg terminów; taka, która się nie mieści, zostaje w prognozie."""
-    return frozenset(d.series.id for d in _held_dues(dues, pending, as_of)[0])
+    return frozenset((d.series.id, d.due) for d in _held_dues(dues, pending, as_of)[0])
 
 
 def held_bills(
@@ -406,7 +409,7 @@ def project(
     payday_id: int | None = None,
     piggy_out: Decimal = ZERO,
     covered: frozenset[int] = frozenset(),
-    held: frozenset[int] = frozenset(),
+    held: frozenset[tuple[int, date | None]] = frozenset(),
     bills: Sequence[Bill] = (),
     covered_bills: frozenset[int] = frozenset(),
     held_bills: frozenset[int] = frozenset(),
@@ -414,7 +417,7 @@ def project(
     """Saldo dzień po dniu od dziś do dnia wypłaty (czysta logika). Wypłata to termin serii
     `payday_id`, a gdy jej nie ma — seria wpływowa o największej kwocie. `piggy_out` schodzi
     dziś (przelew do skarbonek), a wydatki serii z `covered` płaci skarbonka (w prognozie 0);
-    serie z `held` bank już odjął od dostępnego salda (też 0). Faktury (`bills`) schodzą
+    terminy z `held` bank już odjął od dostępnego salda (też 0). Faktury (`bills`) schodzą
     w terminie, zaległe i bez terminu dziś; `covered_bills` i `held_bills` jak wyżej, po id faktury.
     Szacunki zastąpione fakturami wołający usuwa z `dues` (`replace_estimates`)."""
     live = [
@@ -450,7 +453,11 @@ def project(
         ),
         key=lambda p: p[0],
     )
-    result.outflows = [d for _, d in out if d.series.id not in covered | held]
+    # skarbonka pokrywa jeden termin serii (najwcześniejszy), bank — te, które zdjął z salda
+    first_of = {d.series.id: d for _, d in reversed(out)}
+    paid_by_piggy = {id(d) for sid, d in first_of.items() if sid in covered}
+    taken_by_bank = {id(d) for _, d in out if (d.series.id, d.due) in held}
+    result.outflows = [d for _, d in out if id(d) not in paid_by_piggy | taken_by_bank]
     result.inflows = [d for _, d in inflows]
     due_bills = sorted(
         ((max(b.due_on or today, today), b) for b in bills),
@@ -462,9 +469,9 @@ def project(
     result.events = sorted(
         [
             Event(day, d, ZERO, True)
-            if d.series.id in covered
+            if id(d) in paid_by_piggy
             else Event(day, d, ZERO, held=True)
-            if d.series.id in held
+            if id(d) in taken_by_bank
             else Event(day, d, -d.series.expected_amount)
             for day, d in out
         ]
@@ -499,9 +506,9 @@ def project(
 def _dues(
     snap: Snapshot, today: date, mv: schedule.MonthView, payday_id: int | None
 ) -> list[schedule.Due]:
-    """Terminy bieżącego miesiąca (już policzone dla Podsumowania) i, dopóki nie ma wypłaty,
-    kolejnych miesięcy."""
-    rows, month = list(mv.rows), mv.month
+    """Zaległe z poprzedniego miesiąca, terminy bieżącego (już policzone dla Podsumowania) i,
+    dopóki nie ma wypłaty, kolejnych miesięcy."""
+    rows, month = schedule.carried(snap, today) + mv.rows, mv.month
     for _ in range(EXTRA_MONTHS):
         if any(_is_payday_candidate(d, today) and payday_id in (None, d.series.id) for d in rows):
             break

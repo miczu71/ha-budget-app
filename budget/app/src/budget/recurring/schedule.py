@@ -25,7 +25,7 @@ from __future__ import annotations
 import calendar
 import sqlite3
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -257,6 +257,25 @@ def set_override(conn: sqlite3.Connection, series_id: int, month: date, day: dat
     if day is not None:
         saved[f"{series_id}:{month:%Y-%m}"] = day.isoformat()
     db.kv_set(conn, OVERRIDES_KEY, saved or None)
+
+
+def carried(snap: Snapshot, today: date) -> list[Due]:
+    """Niezapłacone terminy z poprzedniego miesiąca, najwyżej `MATCH_DAYS` dni po terminie —
+    prognozy liczą je nadal jako „jeszcze zejdzie / wpłynie”."""
+    members = snap.members()
+    out = []
+    for d in for_month(snap, add_months(month_start(today), -1), today).rows:
+        txns = members.get(d.series.id)
+        if (
+            d.status in (EXPECTED, MISSING)
+            and d.due is not None
+            and (today - d.due).days <= MATCH_DAYS
+            and txns  # nowa seria bez płatności nie ma zaległości sprzed swojego powstania
+            and d.due >= txns[0].day - timedelta(days=MATCH_DAYS)
+        ):
+            status = _status(d.due, today, month_start(today))
+            out.append(replace(d, status=status))
+    return out
 
 
 def for_month(snap: Snapshot, month: date, today: date) -> MonthView:

@@ -448,7 +448,7 @@ def test_only_active_outgoing_series_count(conn: sqlite3.Connection) -> None:
     pay(conn, "9000.00", "2026-08")
     seed_year(conn, "spozywcze", "50.00")
     serie(conn, "spozywcze", "50.00", status="proposed")
-    serie(conn, "spozywcze", "50.00", status="ended")
+    end(conn, serie(conn, "spozywcze", "50.00", status="ended"), "2026-09-07")
     serie(conn, "spozywcze", "50.00", status="rejected")
     f = build(conn)
     assert f.auto is not None and f.auto.series_lines == [] and f.recurring == 0
@@ -581,3 +581,26 @@ def test_old_installment_ends_in_december_new_one_starts_in_january(
 
     loan.archive(conn, loan_id)  # zarchiwizowany kredyt nie nadpisuje kwoty serii
     assert auto("2027-02-01").fixed == Decimal("1.00")
+
+
+def test_series_ended_after_the_month_still_counts_in_that_month(
+    conn: sqlite3.Connection,
+) -> None:
+    pay(conn, "9000.00", "2026-07")
+    pay(conn, "9000.00", "2026-08")
+    seed_year(conn, "kredyt", "2300.00")  # marzec–wrzesień
+    end(conn, serie(conn, "kredyt", "2300.00"), "2026-09-07")
+    a = build(conn, "2026-08-01").auto
+    assert a is not None
+    assert [line.monthly for line in a.series_lines] == [Decimal("2300.00")]
+    assert a.fixed == Decimal("2300.00") and a.fixed_lines == []
+    assert build(conn, "2026-08-01").recurring == Decimal("2300.00")
+
+
+def test_series_dead_before_the_month_is_not_revived(conn: sqlite3.Connection) -> None:
+    pay(conn, "9000.00", "2026-07")
+    for m in months("2026-03", 3):  # marzec–maj, potem cisza
+        spend(conn, "2300.00", m, "kredyt")
+    end(conn, serie(conn, "kredyt", "2300.00"), "2026-09-07")
+    a = build(conn, "2026-08-01").auto
+    assert a is not None and a.series_lines == []

@@ -448,12 +448,14 @@ def test_seeded_run_without_scenario_repeats_the_schedule(
     assert loan.run(lo, balance, prev, today, None, seed) == left
 
 
-def test_forecast_current_is_the_broken_first_payment(conn: sqlite3.Connection) -> None:
+def test_forecast_current_skips_the_broken_first_payment(conn: sqlite3.Connection) -> None:
     lo = bank(conn, rate_reset_date="2025-12-20")
     quotes(conn, {"2026-01-09": "5.00"}, "polstr1m")
     fc = loan_sim.forecast(conn, lo, date(2026, 1, 10))
     assert fc is not None and fc.reset == date(2026, 1, 20)  # cykl co miesiąc
-    assert fc.current == loan.schedule(lo)[0].payment
+    rows = loan.schedule(lo)
+    same_day = next(r for r in rows if r.day == date(2026, 2, 20))  # pierwsza po nowej stopie
+    assert fc.current == same_day.payment != rows[0].payment
 
 
 @pytest.mark.parametrize(

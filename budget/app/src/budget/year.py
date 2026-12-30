@@ -19,6 +19,7 @@ from decimal import ROUND_FLOOR, Decimal
 from budget import flex, forecast, money, year_events
 from budget.categorize import taxonomy
 from budget.recurring import schedule
+from budget.recurring import series as S
 from budget.snapshot import Snapshot
 from budget.spending import BASE_CURRENCY, _rows, add_months, month_start, sums
 from budget.storage import db
@@ -210,7 +211,9 @@ def _in_forecast(
 
 
 def _skip_all(snap: Snapshot) -> set[int]:
-    return {t.id for txns in snap.members().values() for t in txns} | snap.piggy_ids()
+    """Transakcje serii (także zakończonych — nie wrócą za rok) i skarbonek."""
+    active = S.covered_ids(snap.members())
+    return active | flex.ended_ids(snap) | snap.piggy_ids()
 
 
 def history(
@@ -279,6 +282,7 @@ def build(snap: Snapshot, today: date, buffer: Decimal = ZERO) -> Projection | N
     )
     months = _horizon_months(today)
     dues = {m: schedule.for_month(snap, m, today).rows for m in months}
+    dues[months[0]] = schedule.carried(snap, today) + dues[months[0]]
     events = year_events.active(snap.conn)
     flex_month = past.flex if manual is None else manual
 

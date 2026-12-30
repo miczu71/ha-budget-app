@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
 
-from budget import ha_publisher, inbox, loan, loan_sim, savings, summary
+from budget import ha_publisher, inbox, loan, loan_bank, loan_sim, savings, summary
 from budget.loan import Scenario
 from budget.snapshot import Snapshot
 
@@ -278,3 +279,29 @@ def test_untouched_scenario_matches_the_bank_schedule(conn: sqlite3.Connection) 
     sim = loan_sim.simulate(lo, Scenario(monthly=Decimal("1000")), TODAY, NO_SAVINGS)
     assert sim is not None
     assert any(r.extra > 0 for r in sim.scen.rows)
+
+
+def test_current_installment_is_the_same_payment_at_the_old_rate(
+    conn: sqlite3.Connection,
+) -> None:
+    """Pierwsza rata z długim okresem nie jest punktem odniesienia dla nowej raty."""
+    lo = polstr(conn, principal_date="2026-01-05", first_payment_date="2026-02-20")
+    today = date(2026, 1, 30)
+    quotes(conn, {"2026-01-29": "5.00000"}, "polstr1m")
+    fc = loan_sim.forecast(conn, lo, today)
+    rows = loan.schedule(lo)
+    march = next(r for r in rows if r.day == date(2026, 3, 20))
+    assert fc is not None and rows[0].payment != march.payment
+    assert fc.current == march.payment
+
+
+def test_current_installment_comes_from_the_bank_schedule(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lo = polstr(conn)
+    quotes(conn, {"2026-01-29": "5.00000"}, "polstr1m")
+    bank_rows = [replace(r, interest=r.interest + 7) for r in loan.schedule(lo)]
+    monkeypatch.setattr(loan_bank, "effective", lambda c, loan_: bank_rows)
+    fc = loan_sim.forecast(conn, lo, date(2026, 1, 30))
+    march = next(r for r in bank_rows if r.day == date(2026, 3, 20))
+    assert fc is not None and fc.current == march.payment
