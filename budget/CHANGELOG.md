@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.87.1
+
+**Poprawka karty „dokąd przelać”.** Karta potrafiła wskazać jako cel to samo konto Velobanku, z którego pieniądze
+miały wyjść. Konta Velobanku nie są już celem. Konto Millennium bez aktywnej promocji jest liczone ze stawką bieżącej
+edycji Profit z regulaminu, a zysk tylko do następnego okna badania sald. Karta podaje dzień przelewu (ostatni dzień
+promocji Velobanku).
+
 ## 0.87.0
 
 **Harmonogram spłaty z banku (PDF).** Na karcie kredytu przycisk „Wgraj harmonogram z banku (PDF)” (ING). Add-on

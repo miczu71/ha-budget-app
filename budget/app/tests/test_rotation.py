@@ -9,7 +9,16 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from budget import inbox, ledger, promo_track, promo_watch_velo, rotation, savings, summary
+from budget import (
+    inbox,
+    ledger,
+    promo_track,
+    promo_watch,
+    promo_watch_velo,
+    rotation,
+    savings,
+    summary,
+)
 from budget.snapshot import Snapshot
 from budget.storage import db
 
@@ -25,6 +34,8 @@ OFFER = promo_watch_velo.Offer(
 ENDS = OFFER.ends_by()  # 2027-02-12
 TODAY = date(2027, 2, 5)  # 7 dni do końca
 VELO = 3
+VELO_NRB = "11112222333344445555666677"
+MILLE_NRB = "12116022020000000012345678"
 
 
 def watch(
@@ -41,13 +52,17 @@ def watch(
     )
 
 
-def velo_account(c: sqlite3.Connection, balance: str | None = "50000.00") -> None:
+def velo_account(
+    c: sqlite3.Connection, balance: str | None = "50000.00", *, linked: bool = True
+) -> None:
     c.execute(
         "INSERT INTO account (id, kind, iban, currency, created_at, bank) "
         "VALUES (?, 'savings', 'PL11112222333344445555666677', 'PLN', "
-        "'2026-01-01T00:00:00', 'VeloBank')",  # numer = domyślne konto z `target`
+        "'2026-01-01T00:00:00', 'VeloBank')",
         (VELO,),
     )
+    if linked:
+        target(c, base="1", promo=None, limit=None, until=None, name="Velo", number=VELO_NRB)
     if balance is not None:
         c.execute(
             "INSERT INTO balance_snapshot (account_id, balance_type, amount, currency, fetched_at) "
@@ -63,7 +78,7 @@ def target(
     limit: str | None = "200000",
     until: str | None = "2027-05-31",
     name: str = "Konto X",
-    number: str = "11112222333344445555666677",
+    number: str = "55556666777788889999000011",
 ) -> None:
     savings.save(
         c,
@@ -195,10 +210,62 @@ def test_velo_current_account_is_not_counted(setup: sqlite3.Connection) -> None:
 
 def test_velo_balance_needs_link_to_savings_account(conn: sqlite3.Connection) -> None:
     """Konto Velo bez powiązanego konta oszczędnościowego nie liczy się, nawet jako `savings`."""
-    velo_account(conn)
+    velo_account(conn, linked=False)
     assert rotation.velo_balance(conn, TODAY) == 0
-    target(conn)
+    target(conn, number=VELO_NRB)
     assert rotation.velo_balance(conn, TODAY) == Decimal("50000.00")
+
+
+# --- źródło nie jest celem; Millennium przed aktywacją ---------------------------------------
+
+
+def test_velo_account_is_never_a_target(conn: sqlite3.Connection) -> None:
+    watch(conn)
+    velo_account(conn, linked=False)
+    target(conn, name="Velo", number=VELO_NRB)  # promocja po końcu Velo na koncie źródłowym
+    assert rotation.recommend(conn, TODAY) is None
+
+
+def profit(
+    c: sqlite3.Connection, *, rate: float | None = 4.5, deadline: date | None = None
+) -> None:
+    ed = promo_watch.Edition(
+        80, date(2026, 12, 11), date(2026, 12, 18), deadline or date(2027, 3, 10), 91, rate
+    )
+    db.kv_set(c, promo_watch.KEY, {"edition": ed.to_json()})
+
+
+def millennium(c: sqlite3.Connection) -> None:
+    target(c, base="0.5", promo=None, limit=None, until=None, name="Mille", number=MILLE_NRB)
+
+
+def test_millennium_without_activation_is_a_target(conn: sqlite3.Connection) -> None:
+    watch(conn)
+    velo_account(conn)
+    millennium(conn)
+    profit(conn)
+    rec = rotation.recommend(conn, TODAY)
+    window = date(2027, 3, 4)  # koniec przystępowania − 6 dni
+    assert rec is not None and rec.account == "Mille" and rec.rate == Decimal("4.5")
+    assert rec.horizon == (window - ENDS).days - 1
+    assert (
+        "na Mille najpóźniej 12.02" in rec.text
+        and "od 04.03" in rec.text
+        and "5 płatności" in rec.text
+    )
+
+
+@pytest.mark.parametrize(
+    ("rate", "deadline"), [(None, None), (4.5, date(2027, 2, 1))], ids=["bez stawki", "po terminie"]
+)
+def test_millennium_needs_rate_and_open_edition(
+    conn: sqlite3.Connection, rate: float | None, deadline: date | None
+) -> None:
+    watch(conn)
+    velo_account(conn)
+    millennium(conn)
+    profit(conn, rate=rate, deadline=deadline)
+    assert rotation.recommend(conn, TODAY) is None
 
 
 # --- dzwonek i powiadomienia -----------------------------------------------------------------

@@ -2,18 +2,20 @@
 
 Tylko liczy i podpowiada — Budżet niczego nie przelewa. Stopy Velobanku pochodzą z monitora
 regulaminu (`promo_watch_velo.rates`; None = wstrzymana, wtedy brak rekomendacji), saldo z księgi
-kont banku Velobank, konta docelowe z `savings`. Pieniądze jako `Decimal`.
+kont banku Velobank, konta docelowe z `savings` poza samym Velobankiem. Konto Millennium bez
+trwającej promocji liczy się ze stawką edycji Profit z `promo_watch`, o ile da się do niej
+przystąpić w dniu końca Velo. Pieniądze jako `Decimal`.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from decimal import Decimal
 
-from budget import ledger, money, promo_track, promo_watch_velo, savings
+from budget import ledger, money, promo_track, promo_watch, promo_watch_velo, savings
 
 WINDOW_DAYS = 14  # rekomendacja w tylu ostatnich dniach promocji
 MIN_GAIN = Decimal(1)  # zysk netto poniżej tej kwoty (zł) nie jest wart przelewu
@@ -21,6 +23,7 @@ DEFAULT_HORIZON = 30  # dni, gdy konto docelowe nie ma przyszłego końca promoc
 STALE_DAYS = 7  # starsza migawka salda (np. wygasła zgoda) nie jest podstawą przelewu
 VELO_BANK = "%velo%"  # nazwa banku (ASPSP z Enable Banking) na koncie w księdze, bez wielkości
 VELO_NAME = "velo"  # wzorzec nazwy banku edycji użytkownika (promo_track), bez wielkości liter
+MILLENNIUM_CODE = "1160"  # początek numeru rozliczeniowego Millennium (NRB, znaki 3–6)
 BALANCE_TYPES = ("ITAV", "ITBD", "CLAV", "CLBD")  # preferowane typy salda
 
 
@@ -34,22 +37,32 @@ class Recommendation:
     rate: Decimal  # stopa efektywna konta docelowego (% rocznie)
     base_rate: Decimal  # stopa bazowa Velobanku po promocji
     horizon: int  # dni, za które policzono zysk
+    velo_rate: Decimal = money.ZERO  # stopa Velobanku do końca promocji
     from_user: bool = False  # koniec promocji z edycji wpisanej przez użytkownika
+    edition: int | None = None  # edycja Profit do aktywowania wpłatą; None = konto gotowe
+    window_from: date | None = None  # początek prognozy badania sald następnej edycji
 
     @property
     def text(self) -> str:
-        ends = (
-            f"kończy się {self.ends_by:%d.%m}"
-            if self.from_user
-            else f"kończy się najpóźniej do {self.ends_by:%d.%m}"
-        )
-        return (
-            f"Promocja Velobanku {ends}. "
-            f"Przelej {money.pl(self.amount, 'PLN')}"
-            f" na {self.account} ({money.pl(self.rate)}% zamiast {money.pl(self.base_rate)}%) — "
-            f"zysk netto ok. {money.pl(self.gain, 'PLN')} w {self.horizon} dni. "
-            "Przelej sam — Budżet nie przelewa."
-        )
+        end, when = f"{self.ends_by:%d.%m}", f"{self.ends_by:%d.%m}"
+        if not self.from_user:
+            end, when = f"najpóźniej do {end}", f"najpóźniej {when}"
+        parts = [
+            f"Promocja Velobanku kończy się {end}.",
+            f"Przelej {money.pl(self.amount, 'PLN')} na {self.account} {when} — do tego dnia "
+            f"Velobank płaci {money.pl(self.velo_rate)}% (przy spełnionym warunku transakcji).",
+            f"Potem {money.pl(self.rate)}% zamiast {money.pl(self.base_rate)}%: zysk netto ok. "
+            f"{money.pl(self.gain, 'PLN')} w {self.horizon} dni.",
+        ]
+        if self.edition is not None:
+            parts.append(
+                f"Pierwsza wpłata uruchamia edycję {self.edition} Profit; premia wymaga "
+                "5 płatności kartą/BLIK-iem w każdym miesiącu."
+            )
+        if self.window_from is not None:
+            parts.append(f"Przed oknem badania sald (od {self.window_from:%d.%m}) zabierz środki.")
+        parts.append("Przelej sam — Budżet nie przelewa.")
+        return " ".join(parts)
 
 
 def velo_balance(conn: sqlite3.Connection, today: date) -> Decimal:
@@ -102,8 +115,43 @@ def _candidate(
     if gain < MIN_GAIN:
         return None
     return Recommendation(
-        amount, acc.name, gain, (ends - today).days, ends, rate, base, horizon, from_user
+        amount,
+        acc.name,
+        gain,
+        (ends - today).days,
+        ends,
+        rate,
+        base,
+        horizon,
+        Decimal(str(offer.promo_rate)),
+        from_user,
     )
+
+
+def _profit(
+    acc: savings.Account, ed: promo_watch.Edition | None, ends: date
+) -> tuple[savings.Account, int, date | None] | None:
+    """Konto Millennium tak, jak będzie po wpłacie w `ends`: (konto ze stawką edycji, numer
+    edycji, początek okna badania sald); None, gdy nie ma do czego przystąpić."""
+    if (
+        acc.account_number[2:6] != MILLENNIUM_CODE or acc.promo_days_left(ends) is not None
+    ):  # trwająca promocja blokuje nową
+        return None
+    if ed is None or ed.rate is None or not ed.start <= ends <= ed.deadline:
+        return None
+    until = ends + timedelta(days=ed.days - 1)
+    window = ed.window()[0]
+    if ends < window <= until:  # środki trzeba wyjąć przed badaniem, więc zysk tylko do niego
+        until, cut = window - timedelta(days=1), window
+    else:
+        cut = None
+    promo = replace(
+        acc,
+        promo_rate=Decimal(str(ed.rate)),
+        promo_limit=savings.PROMO_FUNDS_MAX,
+        promo_until=until,
+    )
+    return promo, ed.number, cut
 
 
 def recommend(
@@ -122,9 +170,17 @@ def recommend(
     balance = velo_balance(conn, today)
     if balance <= 0:
         return None
-    found = (
-        _candidate(a, balance, offer, today, ends, edition is not None)
-        for a in savings.all_accounts(conn)
-    )
-    best = [r for r in found if r is not None]
-    return max(best, key=lambda r: r.gain, default=None)
+    watch = promo_watch.load(conn)
+    profit = watch.edition if watch else None
+    found: list[Recommendation] = []
+    for acc in savings.all_accounts(conn):
+        if VELO_NAME in (savings.ledger_bank(conn, acc) or "").lower():
+            continue  # źródło nie jest celem
+        new = _profit(acc, profit, ends)
+        rec = _candidate(new[0] if new else acc, balance, offer, today, ends, edition is not None)
+        if rec is None:
+            continue
+        if new:
+            rec = replace(rec, edition=new[1], window_from=new[2])
+        found.append(rec)
+    return max(found, key=lambda r: r.gain, default=None)

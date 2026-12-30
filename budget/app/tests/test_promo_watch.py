@@ -79,6 +79,15 @@ def test_parse_edition_78_wording_without_przez() -> None:
     )
 
 
+def test_parse_rate_for_existing_account() -> None:
+    clause = (
+        " Jeżeli Twoje Konto Oszczędnościowe Profit otworzyliśmy do 4 września 2026 r. i spełnisz"
+        " wszystkie warunki, zastosujemy łącznie oprocentowanie do wysokości 4,25% w skali roku."
+    )
+    assert promo_watch.parse(text() + clause).rate == 4.25
+    assert promo_watch.parse(text()).rate is None
+
+
 def test_parse_reports_what_is_missing() -> None:
     with pytest.raises(promo_watch.WatchError, match="baseline, range"):
         promo_watch.parse("edycja 78\ntrwa przez 91 dni")

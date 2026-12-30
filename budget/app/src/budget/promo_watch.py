@@ -43,6 +43,7 @@ class Edition:
     start: date  # początek przystępowania
     deadline: date  # koniec przystępowania (ostatni dzień wpłaty nowych środków)
     days: int  # długość okresu promocyjnego
+    rate: float | None = None  # stawka łączna dla konta otwartego przed edycją, % rocznie
 
     def window(self) -> tuple[date, date]:
         """Prognoza dnia badania sald NASTĘPNEJ edycji (od, do)."""
@@ -58,7 +59,13 @@ class Edition:
     @classmethod
     def from_json(cls, raw: dict[str, object]) -> Edition:
         d = {k: date.fromisoformat(str(raw[k])) for k in ("baseline", "start", "deadline")}
-        return cls(int(str(raw["number"])), days=int(str(raw["days"])), **d)
+        rate = raw.get("rate")  # stan sprzed odczytu stawki go nie ma
+        return cls(
+            int(str(raw["number"])),
+            days=int(str(raw["days"])),
+            rate=None if rate is None else float(str(rate)),
+            **d,
+        )
 
 
 @dataclass(frozen=True)
@@ -94,12 +101,18 @@ def parse(text: str) -> Edition:
         raise WatchError("Nie znaleziono w regulaminie: " + ", ".join(missing))
     number, baseline, span, days = (found[k] for k in ("number", "baseline", "range", "days"))
     assert number and baseline and span and days  # mypy: braki wyłapane wyżej
+    # pierwsza taka klauzula to tabela zwykłego rachunku; brak = bez stawki, daty nadal ważne
+    rate = re.search(
+        r"otworzyliśmy do " + _DATE + r" (?:roku|r\.).{0,300}?do wysokości (\d{1,2}(?:,\d+)?) ?%",
+        flat,
+    )
     ed = Edition(
         int(number.group(1)),
         _day(baseline.group(1)),
         _day(span.group(1)),
         _day(span.group(2)),
         int(days.group(1)),
+        float(rate.group(2).replace(",", ".")) if rate else None,
     )
     if not ed.baseline <= ed.start <= ed.deadline:  # inna kolejność = zmiana układu regulaminu
         raise WatchError(f"Niespójne daty regulaminu: {ed.baseline}, {ed.start}, {ed.deadline}")
