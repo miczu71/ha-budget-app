@@ -24,6 +24,14 @@ def router(panel: Panel) -> APIRouter:
     r = APIRouter()
     service, conn = panel.service, panel.conn
 
+    def eb_failed(request: Request, exc: EBError | httpx.HTTPError) -> Response:
+        text = (
+            f"Enable Banking: {exc.status} {exc.code or ''}"
+            if isinstance(exc, EBError)
+            else f"Enable Banking nieosiągalny ({describe(exc)})."
+        )
+        return panel.redirect(request, "/bank", text, "error")
+
     def render_bank(request: Request, **extra: str) -> HTMLResponse:
         records = sessions.current_all(conn)
         connected = {r.aspsp.casefold() for r in records if r.active}
@@ -76,14 +84,8 @@ def router(panel: Panel) -> APIRouter:
                 record = await sessions.import_session_file(conn, eb, data)
         except (ServiceError, sessions.SessionError) as exc:
             return panel.redirect(request, "/bank", str(exc), "error")
-        except EBError as exc:
-            return panel.redirect(
-                request, "/bank", f"Enable Banking: {exc.status} {exc.code or ''}", "error"
-            )
-        except httpx.HTTPError as exc:
-            return panel.redirect(
-                request, "/bank", f"Enable Banking nieosiągalny ({describe(exc)}).", "error"
-            )
+        except (EBError, httpx.HTTPError) as exc:
+            return eb_failed(request, exc)
         await service.refresh()
         return panel.redirect(
             request,
@@ -105,14 +107,8 @@ def router(panel: Panel) -> APIRouter:
                 )
         except (ServiceError, sessions.SessionError, LookupError) as exc:
             return panel.redirect(request, "/bank", str(exc), "error")
-        except EBError as exc:
-            return panel.redirect(
-                request, "/bank", f"Enable Banking: {exc.status} {exc.code or ''}", "error"
-            )
-        except httpx.HTTPError as exc:
-            return panel.redirect(
-                request, "/bank", f"Enable Banking nieosiągalny ({describe(exc)}).", "error"
-            )
+        except (EBError, httpx.HTTPError) as exc:
+            return eb_failed(request, exc)
         panel.flash.append(
             ("ok", "Link do banku gotowy — otwórz go, przejdź SCA i wklej adres zwrotny.")
         )
@@ -125,14 +121,8 @@ def router(panel: Panel) -> APIRouter:
                 record = await sessions.finish_auth(conn, eb, pasted.strip())
         except (ServiceError, sessions.SessionError, EBAuthError) as exc:
             return panel.redirect(request, "/bank", str(exc), "error")
-        except EBError as exc:
-            return panel.redirect(
-                request, "/bank", f"Enable Banking: {exc.status} {exc.code or ''}", "error"
-            )
-        except httpx.HTTPError as exc:
-            return panel.redirect(
-                request, "/bank", f"Enable Banking nieosiągalny ({describe(exc)}).", "error"
-            )
+        except (EBError, httpx.HTTPError) as exc:
+            return eb_failed(request, exc)
         # Pełne okno 90 dni z nagłówkami PSU — użytkownik jest obecny, limit nie obowiązuje
         try:
             result = await service.sync(

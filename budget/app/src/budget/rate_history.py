@@ -28,8 +28,12 @@ PAUSE = 0.5  # sekundy przerwy między odczytami miesięcy
 Quotes = dict[date, Decimal]
 
 
+def key(index: str) -> str:
+    return f"rate_history_{index.lower()}"
+
+
 def _raw(conn: sqlite3.Connection, index: str) -> dict[str, object]:
-    return db.kv_get(conn, f"rate_history_{index.lower()}") or {}
+    return db.kv_get(conn, key(index)) or {}
 
 
 def quotes(conn: sqlite3.Connection, index: str) -> Quotes:
@@ -88,4 +92,4 @@ async def refresh(
             raw["error"] = f"{type(exc).__name__}: {exc}"[:200]
         finally:  # także przy zamykaniu add-onu w trakcie dociągania
             raw["quotes"] = wibor.dump_quotes(known)
-            db.kv_set(conn, f"rate_history_{index.lower()}", raw)
+            db.kv_set(conn, key(index), raw)

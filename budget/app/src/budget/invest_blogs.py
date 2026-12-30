@@ -338,6 +338,7 @@ async def refresh(
     if errors:
         raw["error"] = "; ".join(errors)[:300]
         raw["error_since"] = raw.get("error_since") or now.isoformat()
+        raw["retry"] = any(not e.startswith("model:") for e in errors)
     else:
         raw.update(error=None, error_since=None)
     db.kv_set(conn, KEY, raw)

@@ -35,13 +35,11 @@ async def run_mqtt(ha: HAClient, service: Service) -> None:
     attempt = 0
     while (mqtt := await ha.mqtt_service()) is None:
         if not ha.available:  # tryb deweloperski: brokera nie będzie
-            break
+            return
         if not attempt:
             log.warning("Brak brokera MQTT — encje w HA poczekają, ponawiam")
         await asyncio.sleep(MQTT_WAIT[min(attempt, len(MQTT_WAIT) - 1)])
         attempt += 1
-    if mqtt is None:
-        return
     service.publisher = ha_publisher.Publisher(
         host=str(mqtt["host"]),
         port=int(mqtt.get("port") or 1883),
@@ -49,10 +47,11 @@ async def run_mqtt(ha: HAClient, service: Service) -> None:
         password=mqtt.get("password"),
         on_sync_now=service.sync_from_button,
     )
-    try:
-        await service.refresh()  # encje czekają w publisherze na połączenie
-    except Exception:
-        log.exception("Błąd pierwszego odświeżenia encji")
+    if attempt:  # broker od razu: odświeży `session_watch` chwilę po starcie
+        try:
+            await service.refresh()  # encje czekają w publisherze na połączenie
+        except Exception:
+            log.exception("Błąd pierwszego odświeżenia encji")
     await service.publisher.run()
 
 

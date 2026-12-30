@@ -536,10 +536,10 @@ class Service:
         """Oferty obligacji, rankingu i blogów (M22 E2/E3) — raz na dobę, mimo restartów."""
         now = self.now()
         try:
-            if invest_sources.due(self.conn, now):
+            due = invest_sources.due(self.conn, now)
+            if due:
                 await invest_sources.refresh(self.conn, now)
-                await invest_blogs.refresh(self.conn, self.settings, now)
-            elif self._read_failed(invest_blogs.KEY):
+            if due or self._read_failed(invest_blogs.KEY):
                 await invest_blogs.refresh(self.conn, self.settings, now)
         except Exception:  # pętla podsumowań nie może umrzeć
             log.exception("Błąd odczytu ofert inwestycyjnych")
@@ -629,7 +629,9 @@ class Service:
             await asyncio.sleep(max(wait, 1))
 
     def _read_failed(self, *keys: str) -> bool:
-        return any((db.kv_get(self.conn, key) or {}).get("error") for key in keys)
+        """Błąd wart szybkiego ponowienia; `retry: False` — źródło czeka do rana."""
+        states = (db.kv_get(self.conn, key) or {} for key in keys)
+        return any(state.get("error") and state.get("retry", True) for state in states)
 
     def _retryable(self) -> list[tuple[tuple[str, ...], Callable[[], Awaitable[None]]]]:
         """Stan w `kv` → strażnik, który go odświeża (notowania czyta każdy obieg)."""
@@ -637,7 +639,7 @@ class Service:
             ((promo_watch.KEY,), self.watch_promo),
             ((promo_watch_velo.KEY,), self.watch_promo_velo),
             ((invest_sources.KEY, invest_blogs.KEY), self.watch_invest),
-            (tuple(f"rate_history_{i.lower()}" for i in wibor.SOURCES), self.watch_rate_history),
+            (tuple(rate_history.key(i) for i in wibor.SOURCES), self.watch_rate_history),
         ]
 
     def sources_failed(self) -> bool:

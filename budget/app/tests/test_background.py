@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from budget import __main__ as entry
-from budget import invest_sources, promo_watch
+from budget import invest_blogs, invest_sources, promo_watch
 from budget.logging_utils import describe
 from budget.service import Service
 from budget.storage import db
@@ -116,3 +116,8 @@ async def test_mqtt_start_is_retried_until_the_broker_answers(
     with caplog.at_level(logging.WARNING):
         await entry.run_mqtt(Ha(), service)  # type: ignore[arg-type]
     assert waits == [10, 30] and ran == ["refresh", "broker"]
+
+
+async def test_model_errors_alone_are_not_retried(service: Service) -> None:
+    db.kv_set(service.conn, invest_blogs.KEY, {"error": "model: awaria", "retry": False})
+    assert not service.sources_failed()
