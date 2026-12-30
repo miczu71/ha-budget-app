@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.87.2
+
+**Poprawki liczb i podsumowań (audyt, etap 1).**
+
+- Zakończona seria nie wraca w prognozie roku jako płatność sezonowa (była liczona drugi raz).
+- Budżet minionego miesiąca odejmuje serię, która wtedy jeszcze była płacona, a zakończyła się później.
+- Niezapłacony termin z końca poprzedniego miesiąca (do 15 dni) zostaje w prognozie do wypłaty i rocznej.
+- Ekran Kredyt porównuje nową ratę z ratą z harmonogramu banku, a nie z wyliczoną przez add-on.
+- Nieudane podsumowanie (powiadomienie) jest ponawiane co godzinę i nie zatrzymuje pozostałych.
+
 ## 0.87.1
 
 **Poprawka karty „dokąd przelać”.** Karta potrafiła wskazać jako cel to samo konto Velobanku, z którego pieniądze
