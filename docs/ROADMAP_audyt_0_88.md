@@ -6,7 +6,7 @@ Audyt 2026-12-30, zakres zatwierdzony: wszystkie poprawki w 4 wydaniach, potem j
 |---|---|---|---|---|
 | E1 | 0.87.2 | liczby i push podsumowania | ok. 45 min | ✅ |
 | E2 | 0.87.3 | źródła i zadania w tle | ok. 45 min | ✅ |
-| E3 | 0.87.4 | kopie i bezpieczeństwo | ok. 30 min | ⬜ |
+| E3 | 0.87.4 | kopie i bezpieczeństwo | ok. 30 min | ✅ |
 | E4 | 0.87.5 | drobiazgi | ok. 30 min | ⬜ |
 | E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | ⬜ |
 
@@ -29,6 +29,14 @@ zmieniano. Następny krok: **E3**.
 
 Świadomie nieruszone po E2: powtórzony kod pętli w tle (bez wspólnego `run_forever`), dane brokera MQTT
 pobierane raz przy starcie; brak testów pętli `Publisher.run`, pętli `scheduler` i pustego kanału RSS.
+
+E3 (2026-12-30): **wydane jako 0.87.4** (`975e5e5`, CI zielone, testy 2493/2493, add-on zaktualizowany
+z kopią). Na żywo: wersja 0.87.4 w panelu (przez `ha-addon`), 8 linii logu bez błędów, MQTT połączone.
+Kopię `budget.db.pre-NNN` sprawdzają tylko testy (E3 nie ma migracji). `pypdf` 7.4.2 zamiast 6.21.4
+(jedna luka załatana dopiero w 7.2.0); na harmonogramie banku tekst identyczny, w regulaminie różnią się
+końcowe spacje. CI instaluje teraz `requirements.txt`; test porównuje zainstalowane wersje z obrazem
+(`uv.lock` jest poza repo). Pominięty serwer dev z realnymi danymi. Wtyczka playwright była wylogowana
+z HA — zrzutu nie ma. Następny krok: **E4**.
 
 ## Zasady wykonania (dla wykonawcy po `/clear`)
 - Skille: `roadmap` (kopia tego planu → `docs/ROADMAP_audyt_0_88.md`), `addon-conventions`, na każde
