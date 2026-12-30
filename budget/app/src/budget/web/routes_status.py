@@ -138,7 +138,8 @@ def router(panel: Panel) -> APIRouter:
         ).fetchall()
         return {
             "record": record,
-            "days_left": record.days_left() if record else None,
+            # najpilniejsza pierwsza, jak w `sessions.current`
+            "consents": sorted(sessions.current_all(conn), key=lambda s: (s.active, s.valid_until)),
             "log": sync_service.recent(conn),
             "requests": requests,
             "limit": sync_service.DAILY_LIMIT,

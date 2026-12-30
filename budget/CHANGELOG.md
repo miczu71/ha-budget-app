@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.88.2
+
+- Status: kafelek „Zgody bankowe” pokazuje wszystkie połączone banki z terminem i liczbą dni (wcześniej tylko
+  najpilniejszy). Encje i usługi HA bez zmian.
+
 ## 0.88.1
 
 - Eksport transakcji CSV: kwoty mają przecinek dziesiętny, więc polski Excel czyta je jako liczby. Encje i usługi HA

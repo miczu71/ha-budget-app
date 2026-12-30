@@ -21,15 +21,21 @@
 
 <div class="grid">
   <section class="card">
-    <h2>Zgoda bankowa</h2>
-    {% if record %}
-    <div class="big">{{ days_left }} dni</div>
-    <dl class="kv">
-      <dt>Bank</dt><dd>{{ record.aspsp }}</dd>
-      <dt>Status</dt><dd><span class="badge {{ 'ok' if record.active else 'error' }}">{{ record.status }}</span></dd>
-      <dt>Ważna do</dt><dd>{{ record.valid_until.strftime("%d.%m.%Y") }}</dd>
-      <dt>Sprawdzona</dt><dd>{{ record.checked_at | ts }}</dd>
-    </dl>
+    <h2>Zgody bankowe</h2>
+    {% if consents %}
+    <table>
+      <thead><tr><th>Bank</th><th>Ważna do</th><th class="num">Zostało</th></tr></thead>
+      <tbody>
+        {% for c in consents %}
+        <tr>
+          <td>{{ c.aspsp }}{% if not c.active %} <span class="badge error">{{ c.status }}</span>{% endif %}</td>
+          <td>{{ c.valid_until.strftime("%d.%m.%Y") }}</td>
+          <td class="num">{{ c.days_left() }} dni</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="small muted">Sprawdzone {{ consents | map(attribute="checked_at") | select | min | ts }}</p>
     {% else %}
     <p class="muted">brak</p>
     {% endif %}

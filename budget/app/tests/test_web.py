@@ -6,6 +6,7 @@ import json
 import re
 import stat
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
 from zoneinfo import ZoneInfo
@@ -152,7 +153,7 @@ async def test_session_import_and_pages_with_data(
     assert "Sesja przeniesiona" in page and "Mock ASPSP" in page
     assert not re.search(r"PL\d{26}", page)  # tylko zamaskowane IBAN-y
     status = (await client.get("/status")).text
-    assert "AUTHORIZED" in status
+    assert "Mock ASPSP" in status and "30.03.2027" in status
 
 
 @respx.mock
@@ -315,6 +316,20 @@ async def test_bank_page_lists_every_connected_bank(
     # formularz łączenia podpowiada banki z opcji i połączone
     assert '<datalist id="banks">' in page and 'value="Bank Millennium"' in page
     assert "Odnów zgodę albo dodaj bank" in page
+
+
+async def test_status_lists_every_consent_most_urgent_first(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    sessions.store_session(service.conn, SessionResponse.from_api(SESSION))
+    sessions.store_session(
+        service.conn, _second_bank_session(), valid_until=datetime.now(UTC) + timedelta(days=5)
+    )
+    sessions.set_status(service.conn, "s-b", "EXPIRED")
+    page = (await client.get("/status")).text
+    card = page[page.index("Zgody bankowe") : page.index("<h2>Synchronizacja")]
+    assert card.index("Bank Drugi") < card.index("Mock ASPSP")
+    assert "EXPIRED" in card and card.count("dni</td>") == 2
 
 
 async def test_bank_page_empty_defaults_to_configured_bank(client: httpx.AsyncClient) -> None:
