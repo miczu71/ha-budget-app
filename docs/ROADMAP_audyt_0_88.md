@@ -8,7 +8,7 @@ Audyt 2026-12-30, zakres zatwierdzony: wszystkie poprawki w 4 wydaniach, potem j
 | E2 | 0.87.3 | źródła i zadania w tle | ok. 45 min | ✅ |
 | E3 | 0.87.4 | kopie i bezpieczeństwo | ok. 30 min | ✅ |
 | E4 | 0.87.5 | drobiazgi | ok. 30 min | ✅ |
-| E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | 🟨 kod na main, czeka wydanie |
+| E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | ✅ wydane 0.88.0 |
 
 Stan 2026-12-30: **E1 wydane jako 0.87.2** (`79dceb5`, CI zielone, na żywo sprawdzone /year, /invest,
 /loan, /budget, stopka; logi bez ERROR), testy 2465/2465. Następny krok: **E2**.
@@ -50,8 +50,19 @@ nadpłatę; `activate_promo` na koncie parkującym, którego rodzic sam stał si
 wielu kartach strażnik limitu sprawdza tylko pierwsze konto karty.
 
 E5 (2026-12-30): kod na main (`f95d85e`, plan `docs/PLAN_audyt_E5.md`), verifier APPROVE, testy
-2533/2533, ruff i mypy czyste. Zostało: `simplify` → `code-review` → `release` 0.88.0 → weryfikacja na żywo.
-Z weryfikacji, nieruszone: „usuń na stałe” wycisza kartę źródła na zawsze; po aktualizacji blogi (i części
+2533/2533, ruff i mypy czyste.
+
+E5 wydane (2026-12-30): po `simplify` i `code-review` (poprawki `1aa564c`) 2543/2543, ruff i mypy czyste, CI
+zielone. Na żywo: add-on 0.88.0, tabela źródeł aktualna (blogi „brak odczytu” do pierwszego odczytu),
+„odśwież” działa (NBP), kopia bazy (nagłówek SQLite) i CSV pobierają się przez ingress, w logach brak ERROR
+i Traceback. 390 px sprawdzone lokalnie na kopii księgi; otwarcie kopii w sqlite pokrywa test.
+Roadmapa zamknięta.
+
+Po code-review nieruszone: kwoty w CSV mają kropkę dziesiętną; ochrona przed formułą w CSV nie obejmuje
+otwarcia z przecinkiem jako separatorem; wiersz banku może być „aktualne” przy niepełnym oknie transakcji
+(pokazuje to karta ręcznej synchronizacji); `last_success` i `consecutive_failures` są globalne; po
+odświeżeniu pojedynczej części ekran Inwestycje nie przesuwa godziny pobrania.
+Z weryfikacji, nieruszone: po aktualizacji blogi (i części
 ofert przy starym błędzie) mogą pokazywać „brak odczytu” do pierwszego odczytu; przy `#id` w adresie htmx
 może ponownie rozwinąć zwiniętą sekcję. Do sprawdzenia na żywo: `/status#reconcile` z dzwonka, oba
 pobrania, 390 px po poprawce CSS strzałki.
