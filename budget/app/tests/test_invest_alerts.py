@@ -241,3 +241,14 @@ def test_vest_soon_silent_when_far_past_or_unknown(
 
 def test_vest_soon_silent_without_holding(conn: sqlite3.Connection) -> None:
     assert inbox.vest_soon(conn, ctx(), None) == []  # type: ignore[arg-type]
+
+
+def test_better_offer_with_a_stale_web_rate_is_silent(conn: sqlite3.Connection) -> None:
+    own_account(conn, "2")
+    oid = confirmed(conn, "Bank A", "6")
+    conn.execute(
+        "UPDATE invest_offer SET source = 'ranking', fetched_at = '2026-10-10T07:00:00' "
+        "WHERE id = ?",
+        (oid,),
+    )
+    assert invest.better_offers(conn, TODAY, S) == []

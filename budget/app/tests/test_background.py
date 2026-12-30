@@ -121,3 +121,73 @@ async def test_mqtt_start_is_retried_until_the_broker_answers(
 async def test_model_errors_alone_are_not_retried(service: Service) -> None:
     db.kv_set(service.conn, invest_blogs.KEY, {"error": "model: awaria", "retry": False})
     assert not service.sources_failed()
+
+
+async def test_hourly_wakes_do_not_reread_failed_sources(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db.kv_set(service.conn, promo_watch.KEY, {"error": "układ strony"})
+    monkeypatch.setattr(service, "awaiting_rate", lambda: True)
+    times = [MORNING.replace(hour=h, minute=m) for h, m in ((7, 0), (7, 5), (7, 20), (8, 20))]
+    times += [MORNING.replace(hour=9, minute=20), MORNING.replace(hour=10, minute=20)]
+    rounds, _ = await run_loop(service, monkeypatch, times)
+    assert ["watch_promo" in r for r in rounds] == [True, True, True, True, False, False]
+
+
+async def test_failed_midnight_snapshot_is_retried_after_the_pause(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    waits: list[float] = []
+
+    class Stop(BaseException):
+        pass
+
+    async def record() -> None:
+        calls.append("record")
+        if len(calls) == 2:
+            raise RuntimeError("database is locked")
+
+    async def refresh() -> None:
+        calls.append("refresh")
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 3:
+            raise Stop
+
+    monkeypatch.setattr(service, "record_networth", record)
+    monkeypatch.setattr(service, "refresh", refresh)
+    monkeypatch.setattr(service, "now", lambda: MORNING)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    with pytest.raises(Stop):
+        await service.daily_tick()
+    assert calls == ["record", "record", "record", "refresh"]
+
+
+async def test_broken_quotes_do_not_block_pushes(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom() -> None:
+        raise RuntimeError("zepsute dane kredytu")
+
+    sent: list[str] = []
+
+    async def send() -> None:
+        sent.append("push")
+
+    class Stop(Exception):
+        pass
+
+    async def sleep(seconds: float) -> None:
+        raise Stop
+
+    for name in ("watch_promo", "watch_promo_velo", "watch_invest", "watch_invest_why"):
+        monkeypatch.setattr(service, name, _noop)
+    monkeypatch.setattr(service, "watch_rate_history", _noop)
+    monkeypatch.setattr(service, "watch_wibor", boom)
+    monkeypatch.setattr(service, "send_due_summaries", send)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    with pytest.raises(Stop):
+        await service.summaries()
+    assert sent == ["push"]

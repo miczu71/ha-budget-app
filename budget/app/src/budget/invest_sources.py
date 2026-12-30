@@ -71,7 +71,6 @@ _CARD = 'data-cy="BondsCompareTableCard"'
 _CARD_PATH = re.compile(r'href="(?:https://www\.obligacjeskarbowe\.pl)?(/oferta/[^"]+)"')
 _CARD_RATE = re.compile(r'-value">\s*(\d+,\d+)\s*%')
 _CARD_SYMBOL = re.compile(r"\(symbol:\s*(?:<!-- -->)?([A-Z]+)")
-_CARD_SERIES = re.compile(r"Seria:\s*([A-Z]+\d+)")
 # „+ inflacja” odróżnia marżę obligacji od marży kredytu z reklamy na tej samej stronie
 _MARGIN = re.compile(r"mar[żz]a\s+(\d+,\d+)\s*%\s*\+\s*inflacj")
 
@@ -94,7 +93,8 @@ def parse_bonds(page: str) -> dict[str, tuple[Decimal, str, str]]:
             _CARD_SYMBOL.search(chunk),
         )
         if path and rate and symbol and (kind := symbol.group(1).lower()) in invest.BONDS:
-            series = _CARD_SERIES.search(chunk)
+            # ostatni kafel sięga końca strony — seria musi zaczynać się od jego symbolu
+            series = re.search(rf"Seria:\s*({symbol.group(1)}\d+)", chunk)
             out[kind] = (_dec(rate.group(1)), path.group(1), series.group(1) if series else "")
     if missing := sorted(set(invest.BONDS) - set(out)):
         raise SourceError(f"Na stronie ofert brak obligacji: {', '.join(missing)}")

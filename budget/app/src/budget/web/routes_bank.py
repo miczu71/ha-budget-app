@@ -24,13 +24,14 @@ def router(panel: Panel) -> APIRouter:
     r = APIRouter()
     service, conn = panel.service, panel.conn
 
-    def eb_failed(request: Request, exc: EBError | httpx.HTTPError) -> Response:
+    def eb_failed(request: Request, exc: EBError | httpx.HTTPError, hint: str = "") -> Response:
+        log.warning("Enable Banking %s: %s", request.url.path, describe(exc))
         text = (
             f"Enable Banking: {exc.status} {exc.code or ''}"
             if isinstance(exc, EBError)
             else f"Enable Banking nieosiągalny ({describe(exc)})."
         )
-        return panel.redirect(request, "/bank", text, "error")
+        return panel.redirect(request, "/bank", f"{text}{hint}", "error")
 
     def render_bank(request: Request, **extra: str) -> HTMLResponse:
         records = sessions.current_all(conn)
@@ -122,7 +123,7 @@ def router(panel: Panel) -> APIRouter:
         except (ServiceError, sessions.SessionError, EBAuthError) as exc:
             return panel.redirect(request, "/bank", str(exc), "error")
         except (EBError, httpx.HTTPError) as exc:
-            return eb_failed(request, exc)
+            return eb_failed(request, exc, " Jeśli powtórka nie działa, wygeneruj nowy link.")
         # Pełne okno 90 dni z nagłówkami PSU — użytkownik jest obecny, limit nie obowiązuje
         try:
             result = await service.sync(

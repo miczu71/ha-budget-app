@@ -599,6 +599,7 @@ class Service:
         notowaniem i pushami."""
         morning: datetime | None = None  # pora następnego pełnego obiegu
         retries: list[int] = []
+        retry = False  # czy ten obieg to zaplanowane ponowienie źródeł
         while True:
             try:
                 now = self.now()
@@ -608,9 +609,12 @@ class Service:
                     retries = list(SOURCE_RETRIES)
                     await self.watch_promo()
                     await self.watch_promo_velo()
-                else:
+                elif retry:
                     await self.retry_sources()
-                await self.watch_wibor()
+                try:
+                    await self.watch_wibor()
+                except Exception:  # zepsute dane kredytu nie mogą zatrzymać pushy
+                    log.exception("Błąd pętli podsumowań: notowania")
                 if full:
                     await self.watch_invest()
                     await self.watch_invest_why()
@@ -621,8 +625,9 @@ class Service:
                 wait = morning.timestamp() - self.now().timestamp()
                 if self.summary_retry or self.awaiting_rate():
                     wait = min(wait, RATE_RETRY)
-                if retries and self.sources_failed():
-                    wait = min(wait, retries.pop(0))
+                retry = bool(retries) and retries[0] <= wait and self.sources_failed()
+                if retry:
+                    wait = retries.pop(0)
             except Exception:  # pętla podsumowań nie może umrzeć
                 log.exception("Błąd pętli podsumowań")
                 wait = LOOP_PAUSE
@@ -740,15 +745,18 @@ class Service:
     async def daily_tick(self) -> None:
         """Encje Flex zależą od dnia: odświeżenie tuż po północy (i migawka majątku netto)."""
         first = True
+        failed = False
         while True:
             try:
-                if not first:  # pierwsza migawka od razu po starcie
+                if not first and not failed:  # po starcie i po błędzie od razu
                     now = self.now()  # timestamp(): czas rzeczywisty także przy zmianie czasu
                     await asyncio.sleep(max(next_midnight(now).timestamp() - now.timestamp(), 1))
                 await self.record_networth()
                 if not first:
                     await self.refresh()
+                failed = False
             except Exception:
+                failed = True
                 log.exception("Błąd odświeżania encji o północy")
                 await asyncio.sleep(LOOP_PAUSE)
             first = False

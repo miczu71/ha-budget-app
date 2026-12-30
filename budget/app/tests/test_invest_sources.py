@@ -121,6 +121,13 @@ def test_parse_bonds_reads_rates_and_series_links() -> None:
     assert got["ror"] == (D("4.00"), "/oferta/obligacje-1-roczne-ror", "")
 
 
+def test_parse_bonds_ignores_series_of_another_bond() -> None:
+    page = "".join(card(f"/oferta/{k}", "5,00", k.upper()) for k in invest.BONDS)
+    last = list(invest.BONDS)[-1]
+    other = next(k for k in invest.BONDS if k != last).upper()
+    assert src.parse_bonds(page + f"<p>Seria: {other}1036</p>")[last][2] == ""
+
+
 def test_parse_bonds_rejects_changed_layout() -> None:
     with pytest.raises(src.SourceError):
         src.parse_bonds("<html>zmieniony układ</html>")

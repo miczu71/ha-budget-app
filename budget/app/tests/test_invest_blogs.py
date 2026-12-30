@@ -14,6 +14,7 @@ import pytest
 from budget import invest
 from budget import invest_blogs as blogs
 from budget.settings import Settings
+from budget.storage import db
 from budget.suggest.client import AIError
 
 from .test_categorize_engine import conn
@@ -351,12 +352,22 @@ async def test_run_stops_after_two_failures_and_gives_up_after_three_tries(
     ]
     get = getter(feed(*posts))
     fake = Fake(*[AIError("x")] * 9)
-    for _ in range(3):
-        await blogs.refresh(conn, AI.model_copy(update={"invest_daily_calls": 50}), NOW, get, fake)
+    ai = AI.model_copy(update={"invest_daily_calls": 50})
+    for day in range(3):
+        await blogs.refresh(conn, ai, NOW + timedelta(days=day), get, fake)
     assert len(fake.prompts) == 6  # 2 błędy na przebieg
     again = Fake({"offers": []})
-    await blogs.refresh(conn, AI.model_copy(update={"invest_daily_calls": 50}), NOW, get, again)
+    await blogs.refresh(conn, ai, NOW + timedelta(days=3), get, again)
     assert len(again.prompts) == 1  # trzeci wpis ma dopiero pierwszą próbę, dwa pierwsze porzucone
+
+
+async def test_retries_on_the_same_day_count_as_one_try(conn: sqlite3.Connection) -> None:
+    get = getter(feed(DEPOSIT))
+    fake = Fake(*[AIError("router padł")] * 4, ANSWER)
+    for _ in range(4):
+        await blogs.refresh(conn, AI.model_copy(update={"invest_daily_calls": 50}), NOW, get, fake)
+    await blogs.refresh(conn, AI.model_copy(update={"invest_daily_calls": 50}), NOW, get, fake)
+    assert len(rows(conn)) == 1  # wpis nie wypadł z kolejki
 
 
 async def test_refresh_accepts_timezone_aware_now(conn: sqlite3.Connection) -> None:
@@ -391,3 +402,10 @@ async def test_same_offer_from_second_post_is_stored_once(conn: sqlite3.Connecti
     again = item("Ta sama lokata", "https://blog.example/inna/", "Fri, 16 Oct 2026", "Lokata 5%.")
     await blogs.refresh(conn, AI, NOW, getter(feed(DEPOSIT, again)), Fake(ANSWER, ANSWER))
     assert len(rows(conn)) == 1
+
+
+async def test_only_feed_errors_ask_for_a_quick_retry(conn: sqlite3.Connection) -> None:
+    await blogs.refresh(conn, AI, NOW, getter(feed(DEPOSIT)), Fake(AIError("router padł")))
+    assert (db.kv_get(conn, blogs.KEY) or {})["retry"] is False
+    await blogs.refresh(conn, AI, NOW, getter("nie xml"), Fake())
+    assert (db.kv_get(conn, blogs.KEY) or {})["retry"] is True

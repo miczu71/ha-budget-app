@@ -583,7 +583,8 @@ def invest_source_error(conn: sqlite3.Connection, ctx: Context, memo: BalanceMem
     if err is None or (ctx.now - err[1]).days < invest_sources.ERROR_ALERT_DAYS:
         return []
     detail = (
-        f"Od {err[1]:%d.%m}: {err[0]}. Agent liczy na ostatnich pobranych albo ręcznych ofertach."
+        f"Od {err[1]:%d.%m}: {err[0]}. "
+        f"Stawek starszych niż {invest.STALE_DAYS} dni agent nie porównuje."
     )
     return [
         Item(

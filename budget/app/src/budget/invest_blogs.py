@@ -285,6 +285,7 @@ async def refresh(
     raw = _raw(conn)
     seen: list[str] = list(raw.get("seen", []))
     tries: dict[str, int] = dict(raw.get("tries", {}))
+    tried: dict[str, str] = dict(raw.get("tried", {}))  # dzień ostatniej nieudanej próby
     errors: list[str] = []
     failed = 0
     posts: list[Post] = []
@@ -322,7 +323,10 @@ async def refresh(
             )
         except AIError as exc:
             errors.append(f"model: {exc}")
-            tries[post.link] = tries.get(post.link, 0) + 1
+            # szybkie ponowienia tego samego dnia to jedna próba — inaczej awaria AI gubi wpis
+            if tried.get(post.link) != today.isoformat():
+                tried[post.link] = today.isoformat()
+                tries[post.link] = tries.get(post.link, 0) + 1
             if tries[post.link] >= MAX_TRIES:
                 seen.append(post.link)  # wpis, z którym model nie radzi sobie, nie blokuje kolejki
             failed += 1
@@ -335,6 +339,7 @@ async def refresh(
     _expire(conn, now)
     raw["seen"] = seen[-SEEN_KEEP:]
     raw["tries"] = {k: v for k, v in tries.items() if k not in seen}
+    raw["tried"] = {k: v for k, v in tried.items() if k not in seen}
     if errors:
         raw["error"] = "; ".join(errors)[:300]
         raw["error_since"] = raw.get("error_since") or now.isoformat()
