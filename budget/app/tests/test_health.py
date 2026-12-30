@@ -36,6 +36,7 @@ from budget.service import Service
 from budget.settings import Settings
 from budget.snapshot import Snapshot
 from budget.storage import db
+from budget.suggest.client import AIError
 from budget.web.app import create_app
 
 from .conftest import BASE
@@ -551,3 +552,149 @@ async def test_transactions_csv_escapes_formulas(
 async def test_downloads_only_through_ingress(service: Service, path: str) -> None:
     async with _client(service, peer=("192.0.2.1", 1)) as c:
         assert (await c.get(path)).status_code == 403
+
+
+# --- po code-review ------------------------------------------------------------------------------
+
+
+def test_deleted_card_returns_with_the_next_outage(conn: sqlite3.Connection) -> None:
+    db.kv_set(conn, promo_watch_velo.KEY, {"ok_at": "2026-10-10T12:00:00+02:00"})
+    (first,) = cards(conn)
+    db.kv_set(conn, promo_watch_velo.KEY, {"ok_at": "2026-10-15T12:00:00+02:00"})
+    (second,) = cards(conn)
+    assert first.key != second.key
+
+
+async def test_nbp_error_stays_when_nothing_was_read(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO account (kind, currency, created_at) VALUES ('fx', 'EUR', '2026-01-01')"
+    )
+
+    async def good(cur: str, start: date, end: date) -> dict[date, Decimal]:
+        return {NOW.date(): Decimal("4.2")}
+
+    async def boom(cur: str, start: date, end: date) -> dict[date, Decimal]:
+        raise OSError("brak sieci")
+
+    await fx.refresh(conn, NOW.date(), good)
+    await fx.refresh(conn, NOW.date(), boom, force=True)
+    await fx.refresh(conn, NOW.date(), good)  # kursy świeże — NBP nie jest pytany
+    assert row(conn, "nbp").state == "error"
+
+
+async def test_nbp_empty_answer_is_an_error(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO account (kind, currency, created_at) VALUES ('fx', 'EUR', '2026-01-01')"
+    )
+
+    async def empty(cur: str, start: date, end: date) -> dict[date, Decimal]:
+        return {}
+
+    await fx.refresh(conn, NOW.date(), empty)
+    assert row(conn, "nbp").state == "error" and "brak tabel" in row(conn, "nbp").error
+
+
+async def test_blog_model_error_stays_when_the_daily_limit_is_used(
+    conn: sqlite3.Connection,
+) -> None:
+    async def get(url: str) -> str:
+        return (
+            "<rss><channel><item><title>Lokata 8% dla nowych środków</title>"
+            "<link>https://example.org/a</link><pubDate>Mon, 19 Oct 2026 10:00:00 +0200</pubDate>"
+            "<description>lokata promocja</description></item></channel></rss>"
+        )
+
+    async def boom(**kwargs: object) -> object:
+        raise AIError("router nie odpowiada")
+
+    settings = Settings(ai_base_url="http://ai", ai_api_key="k", invest_daily_calls=1)
+    await invest_blogs.refresh(conn, settings, NOW, get=get, call=boom)
+    assert "model" in row(conn, "blogs", settings).error
+    await invest_blogs.refresh(conn, settings, NOW, get=get, call=boom)  # limit wyczerpany
+    assert "model" in row(conn, "blogs", settings).error
+
+
+async def test_invest_part_failed_on_refresh_is_retried(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db.kv_set(
+        service.conn,
+        invest_sources.KEY,
+        {
+            "checked": service.now().isoformat(),
+            "error": "lokaty: OSError: x",
+            "error_since": service.now().isoformat(),
+        },
+    )
+    calls: list[int] = []
+
+    async def fake(c: sqlite3.Connection, now: datetime) -> None:
+        calls.append(1)
+
+    monkeypatch.setattr(invest_sources, "refresh", fake)
+    monkeypatch.setattr(invest_blogs, "refresh", _noop)
+    await service.watch_invest()
+    assert calls == [1]
+
+
+async def _noop(*args: object, **kwargs: object) -> None:
+    return None
+
+
+def test_healthy_bank_sync_keeps_other_banks_incomplete_window(conn: sqlite3.Connection) -> None:
+    bank_account(conn)
+    sessions.store_session(
+        conn,
+        SessionResponse.from_api(
+            {
+                **SESSION,
+                "session_id": "s-2",
+                "aspsp": {"name": "Bank B", "country": "PL"},
+                "accounts": [],
+            }
+        ),
+    )
+    sync_service.note_window(conn, BANK, incomplete=True)
+    sync_service.note_window(conn, "Bank B", incomplete=False)
+    conn.execute(
+        "INSERT INTO sync_log (started_at, finished_at, status, detail, trigger) "
+        "VALUES ('2026-10-20', '2026-10-20', 'ok', '', 'panel')"
+    )
+    assert sync_service.manual_sync_needed(conn)
+    sync_service.note_window(conn, BANK, incomplete=False)
+    assert not sync_service.manual_sync_needed(conn)
+
+
+def test_refreshing_healthy_invest_part_keeps_other_error(conn: sqlite3.Connection) -> None:
+    async def boom(url: str) -> str:
+        raise OSError("brak sieci")
+
+    asyncio.run(invest_sources.refresh(conn, NOW, get=boom, only="lokaty"))
+    asyncio.run(invest_sources.refresh(conn, NOW + timedelta(hours=1), get=boom, only="konta"))
+    found = invest_sources.error(conn)
+    assert found and "lokaty" in found[0] and found[1] == NOW
+
+
+async def test_transactions_csv_lists_split_categories(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    _txn(service, "-3.00")
+    txn = service.conn.execute("SELECT id FROM txn").fetchone()[0]
+    names = [r[0] for r in service.conn.execute("SELECT name FROM category ORDER BY id LIMIT 2")]
+    for line, name in enumerate(names):
+        service.conn.execute(
+            "INSERT INTO txn_split (txn_id, line, category_id, amount, source) "
+            "SELECT ?, ?, id, '-1.50', 'manual' FROM category WHERE name = ? LIMIT 1",
+            (txn, line, name),
+        )
+    text = (await client.get("/status/transactions.csv")).content.decode("utf-8-sig")
+    assert ", ".join(names) in text
+
+
+@pytest.mark.parametrize("status", [429, 500])
+@respx.mock
+async def test_refresh_bank_reports_failure(service: Service, status: int) -> None:
+    account = bank_account(service.conn)
+    respx.get(f"{BASE}/accounts/{UID}/balances").mock(return_value=httpx.Response(status, json={}))
+    level, message = await service.refresh_source(f"bank:{account}")
+    assert level == "error" and "nie udało się" in message

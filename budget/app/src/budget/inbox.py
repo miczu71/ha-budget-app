@@ -561,7 +561,8 @@ def source_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> l
         why = f": {row.error}" if row.error else ""
         label = "Ostatni udany odczyt" if row.last_ok else "Bez udanego odczytu od"
         detail = f"{label} {since:%d.%m}{why}. {row.hint}".rstrip()
-        out.append(Item(f"source:{row.key}", row.title, 1, row.link, "warn", detail))
+        title = f"{row.title} (od {since:%d.%m})"  # nowa awaria to nowa karta, nie ukryta
+        out.append(Item(f"source:{row.key}", title, 1, row.link, "warn", detail))
     return out
 
 

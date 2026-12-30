@@ -541,7 +541,8 @@ class Service:
         now = self.now()
         try:
             due = invest_sources.due(self.conn, now)
-            if due:
+            # błąd po „odśwież” jednej części nie rusza `checked`, więc `due` go nie widzi
+            if due or self._read_failed(invest_sources.KEY):
                 await invest_sources.refresh(self.conn, now)
             if due or self._read_failed(invest_blogs.KEY):
                 async with self.blog_lock:

@@ -113,6 +113,7 @@ async def _pull(
         found = await (get or fetch)(cur, start, day)
         if not found:  # np. waluta spoza tabeli A
             log.warning("Kursy NBP %s: brak tabel %s – %s", cur, start, day)
+            return f"{cur}: brak tabel od {start:%d.%m.%Y}"
         store(conn, cur, found)
     except Exception as exc:  # sieć, NBP, baza
         log.warning("Kursy NBP %s nieudane (%s – %s): %r", cur, start, day, exc)
@@ -140,13 +141,16 @@ async def refresh(
         log.exception("Kursy NBP: odczyt bazy nieudany")
         return
     errors = []
+    asked = False
     for cur in sorted(currencies):
         found = rates.at(cur, day)
         if not force and since is None and found and found[0] >= day - timedelta(days=FRESH_DAYS):
             continue
+        asked = True
         if error := await _pull(conn, cur, since or day - timedelta(days=LOOKBACK), day, get):
             errors.append(error)
-    if currencies:
+    # bez zapytania do NBP wcześniejszy błąd zostaje — nic go nie odwołało
+    if currencies and (asked or not (db.kv_get(conn, KEY) or {}).get("error")):
         _record(conn, "; ".join(errors)[:300])
 
 

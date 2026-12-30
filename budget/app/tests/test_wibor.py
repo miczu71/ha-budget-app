@@ -121,9 +121,9 @@ def test_error_card_only_for_indexes_of_active_loans(conn: sqlite3.Connection) -
 
     assert titles() == []
     make(conn, reference_index="POLSTR1M")
-    assert titles() == ["Nie mogę odczytać POLSTR 1M"]
+    assert titles() == ["Nie mogę odczytać POLSTR 1M (od 01.10)"]
     make(conn, name="B")
-    assert titles() == ["Nie mogę odczytać POLSTR 1M", "Nie mogę odczytać WIBOR 3M"]
+    assert titles() == [f"Nie mogę odczytać {i} (od 01.10)" for i in ("POLSTR 1M", "WIBOR 3M")]
 
 
 def test_error_card_also_for_the_index_of_the_compared_loan(conn: sqlite3.Connection) -> None:
@@ -133,7 +133,7 @@ def test_error_card_also_for_the_index_of_the_compared_loan(conn: sqlite3.Connec
     make(conn, reference_index="POLSTR1M", compare_loan_id=str(old))
     ctx = inbox.Context(datetime(2026, 10, 12, 7), Snapshot(conn))
     (card,) = inbox.source_stale(conn, ctx, inbox.BalanceMemo())
-    assert card.title == "Nie mogę odczytać WIBOR 3M"
+    assert card.title == "Nie mogę odczytać WIBOR 3M (od 01.10)"
     assert "starych notowań" in card.detail and "Prognoza raty" not in card.detail
 
 

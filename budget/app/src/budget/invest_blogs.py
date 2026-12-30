@@ -302,12 +302,14 @@ async def refresh(
             log.warning("Kanał %s nieczytelny: %s", url, describe(exc))
             errors.append(f"{url.split('/')[2]}: {type(exc).__name__}: {exc}")
     today = now.date()
+    capped = False
     used = int(suggest.usage(conn, today, USAGE_KEY).get("calls", 0))
     unique = {p.link: p for p in posts}.values()  # ten sam wpis bywa w kilku kanałach
     for post in sorted(unique, key=lambda p: p.published, reverse=True):
         if post.link in seen or not wanted(post, now):
             continue
         if used >= settings.invest_daily_calls:
+            capped = True  # wpis czeka na jutro
             break
         used += 1
         try:
@@ -344,6 +346,6 @@ async def refresh(
         raw["error"] = "; ".join(errors)[:300]
         raw["error_since"] = raw.get("error_since") or now.isoformat()
         raw["retry"] = any(not e.startswith("model:") for e in errors)
-    else:
+    elif not (capped and "model:" in str(raw.get("error") or "")):
         raw.update(ok_at=now.isoformat(), error=None, error_since=None)
     db.kv_set(conn, KEY, raw)

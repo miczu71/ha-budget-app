@@ -37,6 +37,7 @@ API_HISTORY_DAYS = 90
 FAILURES_TO_ALERT = 3
 
 BANK_FAILURES_KEY = "sync_bank_failures"
+BANK_INCOMPLETE_KEY = "sync_bank_incomplete"  # aspsp → ostatni przebieg z niepełnym oknem
 Endpoint = Literal["balances", "transactions"]
 Status = Literal["ok", "partial", "error", "rate_limited", "expired", "no_session"]
 
@@ -194,9 +195,13 @@ async def sync(
         if not record.active:  # nieaktywny bank nie blokuje pozostałych
             details.append(f"{record.aspsp}: sesja {record.status}")
             continue
+        seen = len(result.accounts)
         status, detail = await _sync_session(
             conn, eb, record, result, budget, today, headers, fetched_at, with_psu, full
         )
+        if status == "ok":
+            incomplete = any("niepełne" in (r.note or "") for r in result.accounts[seen:])
+            note_window(conn, record.aspsp, incomplete=incomplete)
         # nazwa banku także przy synchronizacji jednego z kilku — inaczej nie wiadomo czyj błąd
         if several and detail:
             detail = f"{record.aspsp}: {detail}"
@@ -379,8 +384,18 @@ def last_success(conn: sqlite3.Connection) -> str | None:
     return str(row["finished_at"]) if row else None
 
 
+def note_window(conn: sqlite3.Connection, aspsp: str, *, incomplete: bool) -> None:
+    """Czy okno transakcji banku zmieściło się w limicie — osobno, bo „odśwież” czyta jeden bank."""
+    stored = kv_get(conn, BANK_INCOMPLETE_KEY) or {}
+    kv_set(conn, BANK_INCOMPLETE_KEY, {**stored, aspsp: incomplete})
+
+
 def manual_sync_needed(conn: sqlite3.Connection) -> bool:
-    """Ostatni przebieg nie zmieścił okna w dziennym limicie — potrzebna synchronizacja z panelu."""
+    """Któryś bank nie zmieścił okna w dziennym limicie — potrzebna synchronizacja z panelu."""
+    stored = kv_get(conn, BANK_INCOMPLETE_KEY)
+    if stored is not None:
+        return any(stored.get(r.aspsp) for r in sessions.current_all(conn))
+    # baza sprzed zapisu per bank: rozstrzyga ostatni przebieg
     row = conn.execute("SELECT status, detail FROM sync_log ORDER BY id DESC LIMIT 1").fetchone()
     return bool(row and row["status"] == "partial" and "niepełne" in (row["detail"] or ""))
 
