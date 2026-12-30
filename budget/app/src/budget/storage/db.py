@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any
 from budget.normalize import fold
 
 _MIGRATION_RE = re.compile(r"^(\d{3})_[\w-]+\.sql$")
+KEEP_BACKUPS = 3
 
 
 class MigrationError(RuntimeError):
@@ -67,6 +69,22 @@ def migrate(conn: sqlite3.Connection) -> int:
     return schema_version(conn)
 
 
+def _backup(conn: sqlite3.Connection, path: Path, version: int) -> None:
+    """Spójna kopia `<baza>.pre-NNN` przed migracją NNN; zostaje KEEP_BACKUPS najnowszych."""
+    target = path.with_name(f"{path.name}.pre-{version:03}")
+    tmp = target.with_name(f"{target.name}.tmp")  # przerwana kopia nie udaje dobrej
+    try:
+        tmp.touch(mode=0o600)
+        tmp.chmod(0o600)
+        with closing(sqlite3.connect(tmp)) as copy:
+            conn.backup(copy)
+        tmp.replace(target)
+    except (OSError, sqlite3.Error) as exc:
+        raise MigrationError(f"nie udała się kopia bazy przed migracją: {exc}") from exc
+    for old in sorted(path.parent.glob(f"{path.name}.pre-[0-9][0-9][0-9]"))[:-KEEP_BACKUPS]:
+        old.unlink()
+
+
 def _statements(sql: str) -> list[str]:
     out, buf = [], ""
     for line in sql.splitlines(keepends=True):
@@ -99,6 +117,9 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA temp_store = MEMORY")
     if str(path) != ":memory:":
         conn.execute("PRAGMA journal_mode = WAL")
+        current = schema_version(conn)
+        if 0 < current < len(migrations()):  # nowej, pustej bazy nie ma co kopiować
+            _backup(conn, Path(path), current + 1)
     migrate(conn)
     return conn
 

@@ -127,3 +127,38 @@ def test_interest_migration_reclassifies_and_resets_manual(
     assert got[2] == ("transfer_in", 102, "manual")
     assert got[3] == ("transfer_in", 102, "manual")  # kind ręczny nietknięty
     assert conn.execute("SELECT slug FROM category WHERE id = 103").fetchone() == ("odsetki",)
+
+
+def _fake_migrations(n: int) -> list[tuple[int, str, str]]:
+    return [(v, f"{v:03}_t.sql", f"CREATE TABLE t{v} (x INTEGER);\n") for v in range(1, n + 1)]
+
+
+def test_backup_before_migration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Przed migracją istniejącej bazy powstaje spójna kopia; zostają 3 ostatnie."""
+    path = tmp_path / "budget.db"
+    for n in range(1, 6):
+        monkeypatch.setattr(db, "migrations", lambda n=n: _fake_migrations(n))
+        db.connect(path).close()
+        db.connect(path).close()  # bez migracji: bez nowej kopii
+    copies = sorted(p.name for p in tmp_path.glob("budget.db.pre-*"))
+    assert copies == ["budget.db.pre-003", "budget.db.pre-004", "budget.db.pre-005"]
+    copy = tmp_path / "budget.db.pre-005"
+    assert copy.stat().st_mode & 0o777 == 0o600
+    old = sqlite3.connect(copy)
+    assert old.execute("PRAGMA user_version").fetchone()[0] == 4
+    tables = {r[0] for r in old.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "t4" in tables and "t5" not in tables
+    old.close()
+
+
+def test_failed_backup_stops_migration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "budget.db"
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(1))
+    db.connect(path).close()
+    (tmp_path / "budget.db.pre-002.tmp").mkdir()  # kopii nie da się zapisać
+    monkeypatch.setattr(db, "migrations", lambda: _fake_migrations(2))
+    with pytest.raises(db.MigrationError):
+        db.connect(path)
+    conn = sqlite3.connect(path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    conn.close()

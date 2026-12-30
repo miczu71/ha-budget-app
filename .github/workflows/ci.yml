@@ -18,6 +18,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: budget/app/pyproject.toml
+      # Najpierw wersje z obrazu — testy mają biec na tym, co dostaje użytkownik
+      - run: pip install -r ../requirements.txt
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .

@@ -35,19 +35,20 @@ def redact(text: str) -> str:
     return _IBAN_RE.sub(lambda m: mask_iban(m.group(0)), text)
 
 
-class RedactingFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = redact(record.getMessage())
-        record.args = None
-        return True
+class RedactingFormatter(logging.Formatter):
+    """Redaguje cały gotowy wpis: komunikat, argumenty i traceback."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
 
 
 def setup_logging(level: str = "info") -> None:
     handler = logging.StreamHandler()
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-    handler.addFilter(RedactingFilter())
+    handler.setFormatter(RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level.upper())
     # httpx loguje pełne URL-e na INFO — przy debugowaniu też przechodzą przez filtr
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # DEBUG w `websockets` wypisuje ramki, w tym początek i koniec tokenu Supervisora
+    logging.getLogger("websockets").setLevel(logging.INFO)

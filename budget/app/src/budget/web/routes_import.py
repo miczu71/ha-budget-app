@@ -42,7 +42,11 @@ def router(panel: Panel) -> APIRouter:
 
     @r.post("/import")
     async def import_csv(request: Request, file: UploadFile) -> Response:
-        data = await file.read(MAX_UPLOAD)
+        data = await file.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            return panel.redirect(
+                request, "/import", "Plik jest za duży (ponad 20 MB) — nic nie wczytano.", "error"
+            )
         try:
             stats = ledger.ingest_csv(
                 conn,

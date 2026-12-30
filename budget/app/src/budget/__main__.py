@@ -87,6 +87,7 @@ async def serve(settings: Settings) -> None:
             host="0.0.0.0",  # dostęp ogranicza allowlista Ingress w aplikacji
             port=int(os.environ.get("BUDGET_PORT") or PORT),
             proxy_headers=False,  # adres klienta = proxy Ingress (allowlista)
+            log_config=None,  # logi uvicorn idą przez nasz handler z redakcją
             log_level="warning",
             access_log=False,
         )

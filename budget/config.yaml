@@ -9,6 +9,8 @@ arch:
 init: false
 startup: application
 boot: auto
+# Kopia add-onu przy zatrzymanym procesie: baza SQLite (WAL) jest wtedy spójna
+backup: cold
 ingress: true
 ingress_port: 8099
 panel_icon: fav:wallet

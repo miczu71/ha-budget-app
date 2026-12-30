@@ -741,3 +741,14 @@ def test_card_unbooked_snapshot_at_cycle_start_belongs_to_the_cycle(
     _itbd(conn, card_id, "40.00", "2026-10-31T22:59:00+00:00")
     _itbd(conn, card_id, "140.00", "2026-11-04T21:30:00+00:00")
     assert ledger.card_unbooked(conn, card_id, CYCLE_START) == Decimal("100.00")
+
+
+def test_failed_commit_rolls_back() -> None:
+    """Błąd dopiero przy COMMIT nie może zostawić otwartej transakcji."""
+    conn = sqlite3.connect(":memory:", isolation_level=None)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("CREATE TABLE p (id INTEGER PRIMARY KEY)")
+    conn.execute("CREATE TABLE c (p REFERENCES p (id) DEFERRABLE INITIALLY DEFERRED)")
+    with pytest.raises(sqlite3.IntegrityError), ledger.transaction(conn):
+        conn.execute("INSERT INTO c VALUES (1)")
+    assert not conn.in_transaction

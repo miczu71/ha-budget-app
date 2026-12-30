@@ -1,8 +1,9 @@
 import logging
+from collections.abc import Iterator
 
 import pytest
 
-from budget.logging_utils import RedactingFilter, mask_iban, redact
+from budget.logging_utils import mask_iban, redact, setup_logging
 
 IBAN = "PL61109010140000071219812874"
 
@@ -41,10 +42,31 @@ def test_redact_ai_keys() -> None:
     assert out == "klucz freellmapi-*** i sk-*** koniec"
 
 
-def test_filter_applies_to_args(caplog: pytest.LogCaptureFixture) -> None:
-    logger = logging.getLogger("test.redact")
-    logger.addFilter(RedactingFilter())
-    with caplog.at_level(logging.INFO, logger="test.redact"):
-        logger.info("konto %s", IBAN)
-    assert IBAN not in caplog.text
-    assert "2874" in caplog.text
+@pytest.fixture
+def root_logger() -> Iterator[None]:
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+@pytest.mark.usefixtures("root_logger")
+def test_args_and_tracebacks_are_redacted(capsys: pytest.CaptureFixture[str]) -> None:
+    setup_logging("debug")
+    log = logging.getLogger("uvicorn.error")
+    log.info("konto %s", IBAN)
+    try:
+        raise ValueError(f"przelew na {IBAN}")
+    except ValueError:
+        log.exception("Błąd żądania")
+    err = capsys.readouterr().err
+    assert "Traceback" in err and "2874" in err
+    assert IBAN not in err
+
+
+@pytest.mark.usefixtures("root_logger")
+def test_websockets_never_logs_frames() -> None:
+    """DEBUG w `websockets` wypisuje ramki, w tym początek i koniec tokenu."""
+    setup_logging("debug")
+    assert not logging.getLogger("websockets.client").isEnabledFor(logging.DEBUG)

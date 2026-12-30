@@ -59,3 +59,20 @@ def test_package_data_covers_every_static_file() -> None:
         if f.is_file() and not any(f.relative_to(web).match(g) for g in globs)
     ]
     assert not missing, missing
+
+
+def test_backup_is_cold() -> None:
+    """Kopia add-onu z działającą bazą SQLite (WAL) mogłaby być niespójna."""
+    assert CONFIG["backup"] == "cold"
+
+
+def test_requirements_match_lock() -> None:
+    """Obraz ma dostać te same wersje, które są w uv.lock."""
+    lock = tomllib.loads((ADDON / "app" / "uv.lock").read_text(encoding="utf-8"))
+    locked = {p["name"]: p["version"] for p in lock["package"]}
+    requirements = (ADDON / "requirements.txt").read_text(encoding="utf-8")
+    pinned = dict(
+        line.split("==") for line in requirements.splitlines() if line and not line.startswith("#")
+    )
+    assert pinned == {name: locked[name.lower()] for name in pinned}
+    assert locked["budget"] == __version__

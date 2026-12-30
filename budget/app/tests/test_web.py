@@ -20,6 +20,7 @@ from budget.ha_client import HAClient
 from budget.service import Service
 from budget.settings import Settings
 from budget.storage import db
+from budget.web import routes_import
 from budget.web.app import create_app, fmt_date, fmt_money
 
 from .conftest import BASE
@@ -349,3 +350,14 @@ async def test_bank_renewal_without_network_shows_message(
     r = await client.post("/bank/auth", data={"aspsp": "Mock ASPSP"})
     assert r.status_code == 303
     assert "nieosiągalny (ConnectError)" in (await client.get("/bank")).text
+
+
+async def test_csv_too_big_is_refused(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = (FIXTURES / "millenet_sample.csv").read_bytes()
+    monkeypatch.setattr(routes_import, "MAX_UPLOAD", len(data) - 1)
+    r = await client.post("/import", files={"file": ("h.csv", data)})
+    assert r.status_code == 303
+    assert "za duży" in (await client.get("/import")).text
+    assert service.conn.execute("SELECT count(*) FROM csv_row").fetchone()[0] == 0
