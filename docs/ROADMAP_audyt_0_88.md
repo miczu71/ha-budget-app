@@ -8,7 +8,7 @@ Audyt 2026-12-30, zakres zatwierdzony: wszystkie poprawki w 4 wydaniach, potem j
 | E2 | 0.87.3 | źródła i zadania w tle | ok. 45 min | ✅ |
 | E3 | 0.87.4 | kopie i bezpieczeństwo | ok. 30 min | ✅ |
 | E4 | 0.87.5 | drobiazgi | ok. 30 min | ✅ |
-| E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | ⬜ |
+| E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | 🟨 kod na main, czeka wydanie |
 
 Stan 2026-12-30: **E1 wydane jako 0.87.2** (`79dceb5`, CI zielone, na żywo sprawdzone /year, /invest,
 /loan, /budget, stopka; logi bez ERROR), testy 2465/2465. Następny krok: **E2**.
@@ -48,6 +48,13 @@ przelewów na kopii danych dev nie zmienia żadnego powiązania. Osobny przeglą
 waluty; rekonstrukcja historii majątku przycina dawną nadpłatę karty do 0 i nie ma testu na dzisiejszą
 nadpłatę; `activate_promo` na koncie parkującym, którego rodzic sam stał się parkującym, zgłosi błąd; przy
 wielu kartach strażnik limitu sprawdza tylko pierwsze konto karty.
+
+E5 (2026-12-30): kod na main (`f95d85e`, plan `docs/PLAN_audyt_E5.md`), verifier APPROVE, testy
+2533/2533, ruff i mypy czyste. Zostało: `simplify` → `code-review` → `release` 0.88.0 → weryfikacja na żywo.
+Z weryfikacji, nieruszone: „usuń na stałe” wycisza kartę źródła na zawsze; po aktualizacji blogi (i części
+ofert przy starym błędzie) mogą pokazywać „brak odczytu” do pierwszego odczytu; przy `#id` w adresie htmx
+może ponownie rozwinąć zwiniętą sekcję. Do sprawdzenia na żywo: `/status#reconcile` z dzwonka, oba
+pobrania, 390 px po poprawce CSS strzałki.
 
 ## Zasady wykonania (dla wykonawcy po `/clear`)
 - Skille: `roadmap` (kopia tego planu → `docs/ROADMAP_audyt_0_88.md`), `addon-conventions`, na każde
