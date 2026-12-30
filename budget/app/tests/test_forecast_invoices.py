@@ -458,7 +458,8 @@ async def test_home_tile_shows_held_bill_amount(service: Service) -> None:
     inv(service.conn, "123.45", service.now().date().isoformat())
     async with _client(service) as client:
         page = (await client.get("/")).text
-    tile = page.split('id="fc-body"', 1)[1]
+    # tylko kafel prognozy: niżej dzwonek bywa „po terminie” za kartę, zależnie od dnia
+    tile = page.split('id="fc-body"', 1)[1].split("</section>", 1)[0]
     assert fmt_money("123.45", "PLN") + " — bank już odjął od salda" in tile
     assert "Faktury (" not in tile and "po terminie" not in tile
 
