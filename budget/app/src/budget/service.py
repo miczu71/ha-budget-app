@@ -23,6 +23,7 @@ from budget import (
     alerts,
     fx,
     ha_publisher,
+    health,
     inbox,
     invest,
     invest_blogs,
@@ -114,6 +115,8 @@ class Service:
         self._refresh_task: asyncio.Task[None] | None = None
         self._wibor_tasks: set[asyncio.Task[None]] = set()
         self.wibor_lock = asyncio.Lock()
+        self.blog_lock = asyncio.Lock()  # limit dobowy blogów liczy jeden przebieg naraz
+        self._refreshing: set[str] = set()  # źródła odświeżane właśnie z panelu
         self.balance_memo = inbox.BalanceMemo()
         self.forecast_memo = forecast_mod.ForecastMemo()
         self.year_memo = year.Memo()
@@ -487,14 +490,15 @@ class Service:
         except Exception:  # pętla podsumowań nie może umrzeć
             log.exception("Monitor regulaminu Velobanku padł")
 
-    async def watch_wibor(self) -> None:
+    async def watch_wibor(self, only: str | None = None) -> None:
         """Odczyt notowań każdego wskaźnika, na którym jest kredyt (M9 E4, M41 E2), potem
-        przeliczenie kredytów po zmianie stopy (M41 E3b)."""
+        przeliczenie kredytów po zmianie stopy (M41 E3b). `only` — jeden wskaźnik (panel)."""
         async with self.wibor_lock:  # `wibor.refresh` czyta, czeka na sieć i nadpisuje
             loans = loan.all_loans(self.conn)
             today = self.now().date()
             compared = loan_compare.fixing_days(self.conn, loans, today)
-            for index in sorted({lo.reference_index for lo in loans} | compared.keys()):
+            used = {lo.reference_index for lo in loans} | compared.keys()
+            for index in sorted(used if only is None else used & {only}):
                 wanted = [
                     wibor.fixing_day(d, index)
                     for lo in loans
@@ -540,9 +544,68 @@ class Service:
             if due:
                 await invest_sources.refresh(self.conn, now)
             if due or self._read_failed(invest_blogs.KEY):
-                await invest_blogs.refresh(self.conn, self.settings, now)
+                async with self.blog_lock:
+                    await invest_blogs.refresh(self.conn, self.settings, now)
         except Exception:  # pętla podsumowań nie może umrzeć
             log.exception("Błąd odczytu ofert inwestycyjnych")
+
+    # --- zdrowie danych (E5) -----------------------------------------------------------------
+
+    def source_rows(self) -> list[health.Source]:
+        return health.rows(self.conn, self.settings, self.now())
+
+    async def refresh_source(self, key: str, psu: PsuHeaders | None = None) -> tuple[str, str]:
+        """Odczyt jednego źródła na żądanie, z pominięciem „raz na dobę”: (poziom, komunikat)."""
+        row = next((r for r in self.source_rows() if r.key == key), None)
+        if row is None:
+            return "error", "Nieznane źródło."
+        busy = key in self._refreshing or bool(row.bank and self.lock.locked())
+        if busy:
+            return "warn", f"{row.label}: odczyt już trwa."
+        self._refreshing.add(key)
+        try:
+            if row.bank:
+                return await self._refresh_bank(row, psu)
+            return await self._refresh_other(row)
+        finally:
+            self._refreshing.discard(key)
+
+    async def _refresh_bank(self, row: health.Source, psu: PsuHeaders | None) -> tuple[str, str]:
+        try:
+            result = await self.sync("panel", psu=psu, only=row.bank)
+        except ServiceError as exc:
+            return "error", f"{row.label}: nie udało się odświeżyć — {exc}"
+        if result.ok:
+            return "ok", f"{row.label}: odświeżone."
+        why = result.detail or result.status
+        if result.status == "partial":
+            return "warn", f"{row.label}: odświeżone częściowo — {why}"
+        return "error", f"{row.label}: nie udało się odświeżyć — {why}"
+
+    async def _refresh_other(self, row: health.Source) -> tuple[str, str]:
+        started = self.now().replace(microsecond=0)  # stempel NBP ma dokładność do sekundy
+        kind, _, name = row.key.partition(":")
+        try:
+            if kind == "quotes":
+                await self.watch_wibor(only=name)
+            elif kind == "nbp":
+                await fx.refresh(self.conn, started.date(), force=True)
+            elif kind == "invest":
+                await invest_sources.refresh(self.conn, self.now(), only=name)
+            elif kind == "blogs":
+                async with self.blog_lock:
+                    await invest_blogs.refresh(self.conn, self.settings, self.now())
+            elif kind == "promo_profit":
+                await self.watch_promo()
+            elif kind == "promo_velo":
+                await self.watch_promo_velo()
+        except Exception:
+            log.exception("Odświeżenie źródła %s nieudane", row.key)
+        after = next((r for r in self.source_rows() if r.key == row.key), None)
+        if after and not after.error and after.last_ok and after.last_ok >= started:
+            return "ok", f"{row.label}: odświeżone."
+        why = f" — {after.error}" if after and after.error else ""
+        return "error", f"{row.label}: nie udało się odświeżyć{why}"
 
     def invest_advice(self) -> invest.Advice | None:
         """Rekomendacja agenta inwestycyjnego (M22 E4); błąd nie blokuje podsumowań."""
@@ -672,7 +735,9 @@ class Service:
 
     def inbox_all(self) -> list[inbox.Item]:
         """Wszystkie karty dzwonka, także ręcznie ukryte."""
-        return inbox.items(self.snapshot, self.now(), self.balance_memo, self.forecast())
+        return inbox.items(
+            self.snapshot, self.now(), self.balance_memo, self.forecast(), self.settings
+        )
 
     def inbox(self) -> list[inbox.Item]:
         """Karty dzwonka (panel i encja `sensor.budget_inbox`); bez ręcznie ukrytych."""

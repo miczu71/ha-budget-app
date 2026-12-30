@@ -37,9 +37,9 @@ RANKING_ROOT = "https://www.bankier.pl"
 DEPOSITS_URL = RANKING_ROOT + "/smart/lokaty"
 ACCOUNTS_URL = RANKING_ROOT + "/smart/konta-oszczednosciowe"
 KEY = "invest_sources"
+PARTS = ("obligacje", "lokaty", "konta")  # każda część ma własny stan odczytu
 BOND_ISSUER = "Skarb Państwa"
 INTERVAL = timedelta(hours=20)  # restart add-onu nie odpytuje stron drugi raz tego samego dnia
-ERROR_ALERT_DAYS = 3  # tyle dni nieudanych odczytów → karta w dzwonku
 TOP = 10  # tyle najlepszych wpisów z każdego rankingu
 MIN_LIMIT = Decimal(1000)  # mniejsza kwota „do X zł” to zwykle premia, nie limit
 
@@ -367,30 +367,53 @@ def error(conn: sqlite3.Connection) -> tuple[str, datetime] | None:
     return str(raw["error"]), datetime.fromisoformat(str(raw["error_since"]))
 
 
-async def refresh(conn: sqlite3.Connection, now: datetime, get: Get = fetch) -> None:
-    """Odczyt wszystkich źródeł; nigdy nie rzuca. Każde źródło osobno: awaria jednego (np. zmiana
-    układu rankingu) nie blokuje reszty, a błąd trafia do stanu i dzwonka."""
-    raw = _raw(conn)
-    labels = ("obligacje", "lokaty", "konta")
+def parts(raw: dict[str, object]) -> dict[str, dict[str, object]]:
+    """Stan każdej części; zapis sprzed `parts` rozkłada się z pól wspólnych."""
+    stored = raw.get("parts")
+    if isinstance(stored, dict):
+        return {str(k): dict(v) for k, v in stored.items()}
+    failed = str(raw.get("error") or "")
+    out: dict[str, dict[str, object]] = {}
+    for label in PARTS:
+        if f"{label}: " in failed:
+            out[label] = {"error": failed, "error_since": raw.get("error_since")}
+        elif not failed and raw.get("checked"):
+            out[label] = {"ok_at": raw["checked"]}
+    return out
+
+
+async def refresh(
+    conn: sqlite3.Connection, now: datetime, get: Get = fetch, only: str | None = None
+) -> None:
+    """Odczyt wszystkich źródeł (albo części `only`); nigdy nie rzuca. Każde źródło osobno: awaria
+    jednego (np. zmiana układu rankingu) nie blokuje reszty, a błąd trafia do stanu i dzwonka."""
+    jobs = {
+        "obligacje": lambda: _bonds(conn, get),
+        "lokaty": lambda: _ranking(conn, get, DEPOSITS_URL, "deposit"),
+        "konta": lambda: _ranking(conn, get, ACCOUNTS_URL, "account"),
+    }
+    labels = PARTS if only is None else (only,)
     results = await asyncio.gather(
-        _bonds(conn, get),
-        _ranking(conn, get, DEPOSITS_URL, "deposit"),
-        _ranking(conn, get, ACCOUNTS_URL, "account"),
+        *(jobs[label]() for label in labels),
         return_exceptions=True,  # sieć, zmiana układu strony — wszystko ma być widoczne w panelu
     )
-    errors = []
+    raw = _raw(conn)  # po odczycie: inne odświeżenie mogło w tym czasie zapisać swoją część
+    state = parts(raw)
     for label, res in zip(labels, results, strict=True):
+        part = state.setdefault(label, {})
         if isinstance(res, Exception):
             log.warning("Odczyt źródła %s nieudany: %s", label, describe(res))
-            errors.append(f"{label}: {type(res).__name__}: {res}")
-    if not errors:
-        raw["checked"] = (
-            now.isoformat()
-        )  # po błędzie `due` pozwala ponowić przy najbliższym przebiegu
+            part["error"] = f"{label}: {type(res).__name__}: {res}"[:300]
+            part["error_since"] = part.get("error_since") or now.isoformat()
+        else:
+            part.update(ok_at=now.isoformat(), error=None, error_since=None)
+    errors = [str(p["error"]) for p in state.values() if p.get("error")]
+    raw["parts"] = state
     if errors:
         raw["error"] = "; ".join(errors)[:300]
-        if not raw.get("error_since"):
-            raw["error_since"] = now.isoformat()
+        raw["error_since"] = raw.get("error_since") or now.isoformat()
     else:
         raw.update(error=None, error_since=None)
+        if only is None:  # po błędzie `due` pozwala ponowić przy najbliższym przebiegu
+            raw["checked"] = now.isoformat()
     db.kv_set(conn, KEY, raw)

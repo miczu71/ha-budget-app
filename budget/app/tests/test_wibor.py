@@ -103,10 +103,11 @@ async def test_error_card_appears_after_alert_days_only(conn: sqlite3.Connection
 
     def cards(day: int) -> list[inbox.Item]:
         ctx = inbox.Context(datetime(2026, 10, day, 7), Snapshot(conn))
-        return inbox.wibor_error(conn, ctx, inbox.BalanceMemo())
+        return inbox.source_stale(conn, ctx, inbox.BalanceMemo())
 
-    assert cards(12) == []
-    assert [c.kind for c in cards(13)] == ["wibor_error"] and "10.10" in cards(13)[0].detail
+    assert cards(13) == []  # równo 3 dni to jeszcze nie „ponad”
+    (card,) = cards(14)
+    assert card.kind == "source:quotes:WIBOR3M" and "10.10" in card.detail
 
 
 def test_error_card_only_for_indexes_of_active_loans(conn: sqlite3.Connection) -> None:
@@ -116,7 +117,7 @@ def test_error_card_only_for_indexes_of_active_loans(conn: sqlite3.Connection) -
 
     def titles() -> list[str]:
         ctx = inbox.Context(datetime(2026, 10, 12, 7), Snapshot(conn))
-        return [c.title for c in inbox.wibor_error(conn, ctx, inbox.BalanceMemo())]
+        return [c.title for c in inbox.source_stale(conn, ctx, inbox.BalanceMemo())]
 
     assert titles() == []
     make(conn, reference_index="POLSTR1M")
@@ -131,7 +132,7 @@ def test_error_card_also_for_the_index_of_the_compared_loan(conn: sqlite3.Connec
     loan.archive(conn, old)
     make(conn, reference_index="POLSTR1M", compare_loan_id=str(old))
     ctx = inbox.Context(datetime(2026, 10, 12, 7), Snapshot(conn))
-    (card,) = inbox.wibor_error(conn, ctx, inbox.BalanceMemo())
+    (card,) = inbox.source_stale(conn, ctx, inbox.BalanceMemo())
     assert card.title == "Nie mogę odczytać WIBOR 3M"
     assert "starych notowań" in card.detail and "Prognoza raty" not in card.detail
 

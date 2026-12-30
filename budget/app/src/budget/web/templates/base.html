@@ -16,6 +16,16 @@
       document.querySelectorAll("header.top details[open]").forEach(function (d) { d.open = false; });
     });
 
+    // Kotwica do zwiniętej sekcji (np. /status#reconcile z dzwonka): rozwiń ją i przewiń
+    function openTarget() {
+      var el = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+      if (el && el.matches("details") && !el.open) { el.open = true; el.scrollIntoView(); }
+    }
+    ["DOMContentLoaded", "htmx:afterSettle", "htmx:pushedIntoHistory"].forEach(function (name) {
+      document.addEventListener(name, openTarget);
+    });
+    window.addEventListener("hashchange", openTarget);
+
     // Link „Prognoza dzień po dniu” z hero: prognoza startuje zwinięta, więc ją rozwiń
     document.addEventListener("click", function (e) {
       var a = e.target.closest('a[href="#fc"]'), d = a && document.querySelector("#fc details.fc-fold");

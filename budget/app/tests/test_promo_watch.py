@@ -221,16 +221,17 @@ async def test_bell_cards(conn: sqlite3.Connection) -> None:
 
 
 async def test_bell_error_card_after_three_days(conn: sqlite3.Connection) -> None:
+    make(conn)  # regulamin Profit jest czytany tylko przy koncie oszczędnościowym
     await fetch(conn, "zły układ", now(1))
     memo = inbox.BalanceMemo()
 
     def kinds(day: int) -> list[str]:
         return [
-            i.kind for i in inbox.promo_cards(conn, inbox.Context(now(day), Snapshot(conn)), memo)
+            i.kind for i in inbox.source_stale(conn, inbox.Context(now(day), Snapshot(conn)), memo)
         ]
 
     assert kinds(2) == []
-    assert kinds(4) == ["promo_error"]
+    assert kinds(5) == ["source:promo_profit"]
 
 
 async def test_gap_is_recorded_and_flagged_when_window_was_too_narrow(

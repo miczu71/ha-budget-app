@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
@@ -21,14 +21,13 @@ from typing import Literal
 from budget import (
     alerts,
     card,
+    health,
     invest,
-    invest_sources,
     invoice_link,
     invoices,
     ledger,
     loan,
     loan_bank,
-    loan_compare,
     loan_sim,
     money,
     notifications,
@@ -44,10 +43,10 @@ from budget import (
     summary,
     sync_service,
     warranty,
-    wibor,
 )
 from budget.forecast import Forecast
 from budget.recurring import changes, schedule, series
+from budget.settings import Settings
 from budget.snapshot import Snapshot
 from budget.spending import add_months, month_label, month_start
 from budget.storage import db
@@ -56,6 +55,7 @@ from budget.timing import timed
 Severity = Literal["info", "warn", "error"]
 DISMISSED_KEY = "inbox_dismissed"  # kv: klucze ręcznie ukrytych kart (`Item.key`)
 DELETED_KEY = "inbox_deleted"  # kv: klucze kart usuniętych na stałe (bez przywracania)
+SOURCE_ALERT_DAYS = 3  # tyle dni bez udanego odczytu źródła → karta w dzwonku
 CONSENT_DAYS = 30  # zgoda kończy się za mniej niż tyle dni → karta (push wg opcji add-onu)
 
 
@@ -79,6 +79,7 @@ class Context:
     now: datetime
     snap: Snapshot
     forecast: Forecast | None = None
+    settings: Settings = field(default_factory=Settings)
 
     @property
     def today(self) -> date:
@@ -166,7 +167,7 @@ def operational(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> li
                 "balance",
                 "Rozbieżność uzgodnienia salda",
                 len(bad),
-                "/#reconcile",
+                "/status#reconcile",
                 "warn",
                 "Saldo z banku nie zgadza się z księgą — szczegóły na ekranie Status.",
             )
@@ -405,25 +406,12 @@ PROMO_BELL_DAYS = 10  # karta „wyzeruj KOP” od tylu dni przed początkiem ok
 
 
 def promo_cards(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
-    """Monitor edycji promocji Profit: okno badania sald, otwarte przystępowanie, błąd odczytu."""
+    """Monitor edycji promocji Profit: okno badania sald i otwarte przystępowanie."""
     watch = promo_watch.load(conn)
     if watch is None:
         return []
-    out = []
+    out: list[Item] = []
     link = "/piggy#promo"
-    if watch.error_since and (ctx.now - watch.error_since).days >= promo_watch.ERROR_ALERT_DAYS:
-        since = f"{watch.error_since:%d.%m}"
-        detail = f"Od {since}: {watch.error}. Sprawdź datę badania sald na stronie banku."
-        out.append(
-            Item(
-                "promo_error",
-                "Nie mogę odczytać regulaminu promocji Profit",
-                1,
-                link,
-                "warn",
-                detail,
-            )
-        )
     ed, today = watch.edition, ctx.today
     if ed is None:
         return out
@@ -462,7 +450,7 @@ def _pct(x: float) -> str:
 
 
 def velo_promo_cards(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
-    """Monitor regulaminu Velobanku (M32 E3): karta „nowa edycja" do wglądu, wstrzymanie, błąd."""
+    """Monitor regulaminu Velobanku (M32 E3): karta „nowa edycja" do wglądu i wstrzymanie."""
     watch = promo_watch_velo.load(conn)
     if watch is None:
         return []
@@ -473,10 +461,6 @@ def velo_promo_cards(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) 
         since = f" (od {watch.error_since:%d.%m})" if watch.error_since else ""
         title = f"Velobank: nie rozumiem regulaminu{since} — rekomendacja wstrzymana"
         out.append(Item("velo_held", title, 1, link, "warn", detail))
-    elif watch.error_since and (ctx.now - watch.error_since).days >= promo_watch.ERROR_ALERT_DAYS:
-        detail = f"Od {watch.error_since:%d.%m}: {watch.error}. Sprawdź warunki na stronie banku."
-        title = f"Nie mogę odczytać regulaminu promocji Velobanku (od {watch.error_since:%d.%m})"
-        out.append(Item("velo_error", title, 1, link, "warn", detail))
     o = watch.offer
     if not watch.new_edition or o is None or ctx.today > o.ends_by():
         return out
@@ -561,41 +545,26 @@ def loan_reset(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> lis
     return out
 
 
-def wibor_error(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
-    """Odczyt notowań nie działa od kilku dni (M9 E4): prognoza raty jest nieaktualna. Tylko
-    wskaźniki, na których są kredyty, i te czytane dla porównań odsetek."""
+def source_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
+    """Źródło bez udanego odczytu od ponad `SOURCE_ALERT_DAYS` dni (E5). Bank z nieudanymi
+    przebiegami albo bez zgody i wstrzymany regulamin Velobanku mają własne karty."""
     out = []
-    loans = loan.all_loans(conn)
-    compared = loan_compare.fixing_days(conn, loans, ctx.today)
-    for index in sorted({lo.reference_index for lo in loans} | compared.keys()):
-        err = wibor.error(conn, index)
-        if err is None or (ctx.now - err[1]).days < wibor.ERROR_ALERT_DAYS:
+    failing = sync_service.bank_failures(conn)
+    inactive = {r.aspsp for r in sessions.current_all(conn) if not r.active}
+    watch = promo_watch_velo.load(conn)
+    for row in health.rows(conn, ctx.settings, ctx.now):
+        since = row.last_ok or row.error_since
+        if since is None or ctx.now - since <= timedelta(days=SOURCE_ALERT_DAYS):
             continue
-        title = f"Nie mogę odczytać {loan.INDEXES[index]}"
-        detail = f"Od {err[1]:%d.%m}: {err[0]}. Ekran Kredyt może liczyć ze starych notowań."
-        out.append(Item("wibor_error", title, 1, "/loan", "warn", detail))
+        if row.bank and (row.bank in failing or row.bank in inactive):
+            continue
+        if row.key == "promo_velo" and watch and watch.held:
+            continue
+        why = f": {row.error}" if row.error else ""
+        label = "Ostatni udany odczyt" if row.last_ok else "Bez udanego odczytu od"
+        detail = f"{label} {since:%d.%m}{why}. {row.hint}".rstrip()
+        out.append(Item(f"source:{row.key}", row.title, 1, row.link, "warn", detail))
     return out
-
-
-def invest_source_error(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
-    """Odczyt ofert z sieci nie działa od kilku dni (M22 E2): lista ofert agenta się starzeje."""
-    err = invest_sources.error(conn)
-    if err is None or (ctx.now - err[1]).days < invest_sources.ERROR_ALERT_DAYS:
-        return []
-    detail = (
-        f"Od {err[1]:%d.%m}: {err[0]}. "
-        f"Stawek starszych niż {invest.STALE_DAYS} dni agent nie porównuje."
-    )
-    return [
-        Item(
-            "invest_source_error",
-            "Nie mogę pobrać ofert inwestycyjnych",
-            1,
-            "/invest",
-            "warn",
-            detail,
-        )
-    ]
 
 
 def invest_better_offer(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> list[Item]:
@@ -925,8 +894,7 @@ PROVIDERS: tuple[Provider, ...] = (
     rotation_card,
     loan_rate,
     loan_reset,
-    wibor_error,
-    invest_source_error,
+    source_stale,
     invest_better_offer,
     invest_maturity,
     vest_soon,
@@ -936,10 +904,14 @@ SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
 
 
 def items(
-    snap: Snapshot, now: datetime, memo: BalanceMemo, forecast: Forecast | None = None
+    snap: Snapshot,
+    now: datetime,
+    memo: BalanceMemo,
+    forecast: Forecast | None = None,
+    settings: Settings | None = None,
 ) -> list[Item]:
     """Wszystkie bieżące karty, także ręcznie ukryte (te odfiltrowuje `visible`)."""
-    ctx = Context(now, snap, forecast)
+    ctx = Context(now, snap, forecast, settings or Settings())
     out = []
     for provider in PROVIDERS:
         with timed(f"p_{provider.__name__}"):

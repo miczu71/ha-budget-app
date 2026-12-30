@@ -29,7 +29,6 @@ log = logging.getLogger(__name__)
 URL = "https://www.bankmillennium.pl/delegate/managedfiles/591/latest"
 KEY = "promo_watch"
 WINDOW_DAYS = 6  # dzień badania następnej edycji: [koniec przystępowania − 6 dni, koniec]
-ERROR_ALERT_DAYS = 3  # tyle dni nieudanych odczytów → karta w dzwonku
 _DATE = r"(\d{1,2} [a-ząćęłńóśźż]+ \d{4})"
 
 
@@ -167,6 +166,7 @@ async def refresh(
 ) -> None:
     """Jeden odczyt regulaminu; nigdy nie rzuca (błąd trafia do stanu i dzwonka)."""
     raw = _raw(conn)
+    db.keep_ok_at(raw)
     raw["checked"] = now.isoformat()
     try:
         ed = parse(await get_text())
@@ -184,5 +184,5 @@ async def refresh(
         raw["gap"] = gap
         if gap > WINDOW_DAYS:  # prognoza okna była za wąska — widać to w logu i w push
             log.warning("Dzień badania sald %d dni przed końcem poprzedniej edycji", gap)
-    raw.update(edition=ed.to_json(), error=None, error_since=None)
+    raw.update(edition=ed.to_json(), ok_at=now.isoformat(), error=None, error_since=None)
     db.kv_set(conn, KEY, raw)

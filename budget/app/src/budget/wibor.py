@@ -32,7 +32,6 @@ POLSTR_URL = "https://www.gpwbenchmark.pl/index-data-and-statistics"  # ostatnie
 POLSTR_HISTORY_URL = "https://www.gpwbenchmark.pl/delayed_data"  # historia, opóźniona o 5 dni
 FIXING_LAG = 3  # WIBOR 3M: dni robocze między notowaniem a dniem zmiany oprocentowania
 KEEP = 120  # tyle ostatnich notowań w zapisie
-ERROR_ALERT_DAYS = 3  # tyle dni nieudanych odczytów → karta w dzwonku
 LOOKBACK = 5  # dni wstecz szukania notowania, gdy dzień jest świętem
 POLSTR_STALE_DAYS = 10  # najnowsze notowanie ze strony starsze niż tyle dni to błąd odczytu
 RATE_MIN, RATE_MAX = Decimal(-1), Decimal(30)  # % — poza tym zakresem to nie jest stawka
@@ -233,6 +232,7 @@ async def refresh(
     get = get or source.fetch
     raw = _raw(conn, index)
     known = quotes(conn, index)
+    db.keep_ok_at(raw)
     raw["checked"] = now.isoformat()
     wanted = list(wanted)
     try:
@@ -245,7 +245,7 @@ async def refresh(
                 known.update(await get(day))
         if source.stale_days is not None and (now.date() - latest).days > source.stale_days:
             raise WibError(f"Najnowsze notowanie na stronie jest z {latest}")
-        raw.update(error=None, error_since=None)
+        raw.update(ok_at=now.isoformat(), error=None, error_since=None)
     except Exception as exc:  # sieć, zmiana układu strony — wszystko ma być widoczne w panelu
         log.warning("Odczyt %s nieudany: %s", index, describe(exc))
         raw["error"] = f"{type(exc).__name__}: {exc}"[:200]

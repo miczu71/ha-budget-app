@@ -356,7 +356,7 @@ async def _run_source(
     """Źródła stanu (E3b, do dwóch w E3c): fakty z kodu ekranu, potem zdanie od modelu — chyba że
     żadne źródło nie ma danych."""
     ctx = sources.Ctx(
-        conn, snap, today, now, today.replace(day=1), Decimal(settings.forecast_buffer)
+        conn, snap, today, now, today.replace(day=1), Decimal(settings.forecast_buffer), settings
     )
     try:
         a.source_results = [sources.run(n, ctx, str(plan.get("month") or "")) for n in names]

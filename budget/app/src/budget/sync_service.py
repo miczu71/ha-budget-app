@@ -173,6 +173,7 @@ async def sync(
         if only is None or r.aspsp.casefold() == only.casefold()
     ]
     active = [r for r in records if r.active]
+    several = len(sessions.current_all(conn)) > 1
     if not active:
         result.status = "no_session"
         if not records:
@@ -196,7 +197,8 @@ async def sync(
         status, detail = await _sync_session(
             conn, eb, record, result, budget, today, headers, fetched_at, with_psu, full
         )
-        if len(records) > 1 and detail:
+        # nazwa banku także przy synchronizacji jednego z kilku — inaczej nie wiadomo czyj błąd
+        if several and detail:
             detail = f"{record.aspsp}: {detail}"
         if detail:
             details.append(detail)

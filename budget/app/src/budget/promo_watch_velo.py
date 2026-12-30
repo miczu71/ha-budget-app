@@ -259,6 +259,7 @@ async def refresh(
     stawek); błąd sieci zachowuje ostatnią edycję i tylko liczy dni do alarmu.
     """
     raw = _raw(conn)
+    db.keep_ok_at(raw)
     raw["checked"] = now.isoformat()
     held = False
     err: Exception
@@ -278,6 +279,7 @@ async def refresh(
             err, held = exc, True
         else:
             raw.update(offer=offer.to_json(), error=None, error_since=None, held=False)
+            raw["ok_at"] = now.isoformat()
             if not raw.get("acked"):  # pierwszy odczyt: edycja bazowa, bez karty i pusha
                 raw["acked"] = offer.label
             db.kv_set(conn, KEY, raw)

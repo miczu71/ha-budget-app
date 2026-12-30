@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% macro pct(a, b) %}{{ "%.0f" | format(100 * a / b) if b else "—" }}{% endmacro %}
 {% macro pp(a, b) %}{{ pct(a, b) }}{{ "%" if b }}{% endmacro %}
+{% macro fold(id, title, open) %}
+<details class="card fold" id="{{ id }}"{{ " open" if open }}>
+  <summary><h2>{{ title }}</h2></summary>
+  {{ caller() }}
+</details>
+{% endmacro %}
 {% block content %}
 <h1>Status</h1>
 
@@ -60,8 +66,40 @@
   </section>
 </div>
 
-<section class="card" style="margin-top:14px">
-  <h2>Zapytania do banku dziś</h2>
+<section class="card" id="health" style="margin-top:14px">
+  <h2>Zdrowie danych</h2>
+  <ul class="rows health">
+    {% for src in sources %}
+    <li>
+      <div class="health-row">
+        <div>
+          <strong>{{ src.label }}</strong>
+          <span class="badge {{ {'ok': 'ok', 'stale': 'warn', 'error': 'error'}.get(src.state, '') }}">{{ state_labels[src.state] }}</span>
+          <div class="small muted">ostatni udany odczyt: {{ src.last_ok.strftime("%d.%m.%Y %H:%M") if src.last_ok else "—" }}</div>
+          {% if src.error %}<div class="small neg">{{ src.error }}</div>{% endif %}
+        </div>
+        <form method="post" action="{{ base }}/status/source/refresh" hx-disabled-elt="find button">
+          <input type="hidden" name="key" value="{{ src.key }}">
+          <button type="submit" class="secondary" aria-label="odśwież: {{ src.label }}">odśwież</button>
+          <span class="htmx-indicator muted small">pobieram…</span>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="card" id="copies">
+  <h2>Kopie</h2>
+  <p class="small muted">Ostatnia kopia bazy sprzed aktualizacji: {{ backup_at or "brak" }}.</p>
+  <p class="ai-actions">
+    <a class="button" href="{{ base }}/status/backup.db" hx-boost="false" download>Pobierz kopię bazy</a>
+    <a class="button" href="{{ base }}/status/transactions.csv" hx-boost="false" download>Eksport transakcji CSV</a>
+  </p>
+  <p class="small muted">Oba pliki zawierają Twoje dane finansowe — przechowuj je jak wyciąg z banku.</p>
+</section>
+
+{% call fold("requests", "Zapytania do banku dziś", opened == "requests") %}
   {% if requests %}
   <div class="table-wrap"><table>
     <thead><tr><th>Konto</th><th>Endpoint</th><th class="num">Bez PSU</th><th class="num">Z PSU</th></tr></thead>
@@ -79,27 +117,31 @@
   {% else %}
   <p class="muted">żadnych</p>
   {% endif %}
-</section>
+{% endcall %}
 
-<section class="card" id="reconcile">
-  <h2>Uzgodnienie salda</h2>
+{% call fold("reconcile", "Uzgodnienie salda", True) %}
   <p class="small muted">Sprawdza, czy transakcje w budżecie sumują się do salda podawanego przez bank. OK — zgadza się; W DRODZE — krótka różnica (autoryzacje karty jeszcze nie zaksięgowane); ROZBIEŻNOŚĆ — brakuje transakcji albo jest zdublowana.</p>
   {% for line, c in checks %}
-  <div class="small">{{ line }}</div>
-  {% if c.delta_mode and c.status != "OK" %}
-  <form method="post" action="{{ base }}/status/reconcile-base" class="small">
-    <input type="hidden" name="account_id" value="{{ c.account_id }}">
-    <button class="secondary">Przyjmij ostatnią migawkę konta #{{ c.account_id }} jako bazę</button>
-    <span class="muted">— gdy różnica to transakcje „w drodze” z chwili pierwszej migawki, a księga jest kompletna</span>
-  </form>
-  {% endif %}
+  <details class="check" data-account="{{ c.account_id }}"{{ " open" if c.status != "OK" }}>
+    <summary>
+      <span>#{{ c.account_id }} {{ names.get(c.account_id, "") }}</span>
+      <span class="badge {{ 'ok' if c.status == 'OK' else 'warn' if c.status == 'W DRODZE' else 'error' }}">{{ c.status }}</span>
+    </summary>
+    <div class="small">{{ line }}</div>
+    {% if c.delta_mode and c.status != "OK" %}
+    <form method="post" action="{{ base }}/status/reconcile-base" class="small">
+      <input type="hidden" name="account_id" value="{{ c.account_id }}">
+      <button class="secondary">Przyjmij ostatnią migawkę konta #{{ c.account_id }} jako bazę</button>
+      <span class="muted">— gdy różnica to transakcje „w drodze” z chwili pierwszej migawki, a księga jest kompletna</span>
+    </form>
+    {% endif %}
+  </details>
   {% else %}
   <p class="muted">brak kont</p>
   {% endfor %}
-</section>
+{% endcall %}
 
-<section class="card" id="summaries">
-  <h2>Podsumowania na telefon</h2>
+{% call fold("summaries", "Podsumowania na telefon", opened == "summaries") %}
   {% if not summaries.target %}
   <p class="muted">Wyłączone — ustaw usługę powiadomień (opcja <code>summary_notify_service</code>, np. <code>notify.&lt;grupa&gt;</code>) w konfiguracji add-onu.</p>
   {% else %}
@@ -115,10 +157,9 @@
   </form>
   {% endif %}
   {% endfor %}
-</section>
+{% endcall %}
 
-<section class="card ai-card">
-  <h2>Podpowiedzi AI</h2>
+{% call fold("ai", "Podpowiedzi AI", opened == "ai") %}
   {% if not ai.enabled %}
   <p class="muted">Wyłączone — ustaw adres routera (opcja <code>ai_base_url</code>) i klucz w konfiguracji add-onu.</p>
   {% else %}
@@ -165,10 +206,9 @@
   <p class="small muted">Wywołania dziś: {{ b.calls }} / {{ b.limit }}.{% if b.error %} <span class="neg">Błąd od {{ b.error[1].strftime('%d.%m') }}: {{ b.error[0] }}</span>{% endif %}</p>
   {% endif %}
   {% endif %}
-</section>
+{% endcall %}
 
-<section class="card" id="chat-log">
-  <h2>Czat — ostatnie pytania</h2>
+{% call fold("chat-log", "Czat — ostatnie pytania", opened == "chat-log") %}
   {% if not chat_log %}
   <p class="muted">Jeszcze nikt nie pytał w zakładce „Zapytaj”.</p>
   {% else %}
@@ -184,10 +224,9 @@
     {% endfor %}
   </ul>
   {% endif %}
-</section>
+{% endcall %}
 
-<section class="card" id="year-eval">
-  <h2>Prognoza roczna — pomiar</h2>
+{% call fold("year-eval", "Prognoza roczna — pomiar", opened == "year-eval") %}
   <p class="small muted">Sprawdza na Twojej historii, jak trafiłaby prognoza wydatków spoza serii (mediana Flex, korekta na rzadkie wydatki, roczne bez serii) sporządzona 31 grudnia poprzedniego roku, wobec faktu w pełnych miesiącach tego roku. Serie, wpływy i deficyty pomija (obecne kwoty serii znają późniejsze zmiany, np. próg podatkowy), więc wynik mówi tylko o tej części wydatków — resztę oceń na ekranie „Rok”. Nic nie zmienia w danych.</p>
   <form method="post" action="{{ base }}/status/year-eval" hx-boost="true" hx-disabled-elt="find button">
     <button type="submit" class="secondary">Zmierz</button>
@@ -210,10 +249,9 @@
   </table></div>
   {% endif %}
   {% endif %}
-</section>
+{% endcall %}
 
-<section class="card" id="learn">
-  <h2>Kategoryzacja — pomiar</h2>
+{% call fold("learn", "Kategoryzacja — pomiar", opened == "learn") %}
   {% set ls = learned_stats %}{% set decided = ls.confirmed + ls.corrected %}
   <p>Pamięć sprzedawcy na żywo: potwierdzone <strong>{{ ls.confirmed }}</strong>, poprawione <strong>{{ ls.corrected }}</strong>{% if decided %} (trafne {{ pp(ls.confirmed, decided) }}){% endif %} <span class="small muted">— decyzje w sekcji „Przypisane automatycznie” i na Transakcjach</span></p>
   <p class="small muted">Ile pracy z kolejką zdjęłoby automatyczne przypisanie: sprawdza na Twojej historii, miesiąc po miesiącu, co dałoby się przewidzieć z decyzji z wcześniejszych miesięcy. Nic nie zmienia w kategoriach.</p>
@@ -256,10 +294,9 @@
   </table></div>
   <p class="small muted">„Decyzje” = sprzedawca w danym miesiącu (zapis w kolejce obejmuje całą grupę). Data transakcji zastępuje datę decyzji, której baza nie przechowuje.</p>
   {% endif %}
-</section>
+{% endcall %}
 
-<section class="card">
-  <h2>Ostatnie przebiegi</h2>
+{% call fold("runs", "Ostatnie przebiegi", opened == "runs") %}
   <div class="table-wrap"><table>
     <thead><tr><th>Kiedy</th><th>Wyzwalacz</th><th>Wynik</th><th class="num">Nowe</th><th class="num">Zapytania</th><th>Szczegóły</th></tr></thead>
     <tbody>
@@ -277,5 +314,5 @@
     {% endfor %}
     </tbody>
   </table></div>
-</section>
+{% endcall %}
 {% endblock %}

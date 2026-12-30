@@ -153,7 +153,8 @@ z serii przyjdą w kolejnych wersjach.
 
 Ikona dzwonka w pasku panelu z liczbą kart: transakcje bez kategorii z bieżącego miesiąca (i
 poprzedniego, dopóki je ma), nowe propozycje serii, zgoda bankowa wygasająca w ciągu 30 dni
-lub nieaktywna, nieudane synchronizacje, rozbieżność uzgodnienia salda. Karta prowadzi do
+lub nieaktywna, nieudane synchronizacje, rozbieżność uzgodnienia salda, źródło danych bez udanego
+odczytu od ponad 3 dni. Karta prowadzi do
 miejsca, gdzie sprawę się załatwia, i znika sama, gdy zostanie załatwiona.
 Na 30 dni przed terminem każdej aktywnej rocznej płatności cyklicznej (wydatek) pojawia się karta
 „Przed odnowieniem” z ostatnią kwotą i zmianą r/r; bez pusha.
@@ -169,6 +170,26 @@ Alerty o wydatkach żyją 14 dni od daty transakcji (nie sprzed włączenia aler
 
 Duże i podwójne pomijają płatności cykliczne (serie), skarbonki, oszczędności, raty, spłaty karty
 i przelewy własne.
+
+## Zdrowie danych i kopie (ekran Status)
+
+Pod trzema kafelkami ekranu Status jest lista źródeł, które add-on faktycznie czyta: każde konto
+z banku, notowania (WIBOR, POLSTR — gdy są kredyty), kursy NBP (gdy jest konto walutowe),
+obligacje, ranking lokat, ranking kont, blogi RSS (gdy AI jest włączone) oraz regulaminy promocji
+Millennium Profit (gdy jest konto oszczędnościowe) i Velobanku. Przy każdym widać datę ostatniego
+udanego odczytu, stan (aktualne, nieaktualne, błąd, brak odczytu), treść błędu i przycisk
+**odśwież**, który czyta to źródło od razu. „Nieaktualne” to dla banku więcej niż 1 dzień od
+udanego odczytu, dla reszty więcej niż 2 dni. Po ponad 3 dniach bez udanego odczytu w dzwonku
+pojawia się karta (bank z nieudanymi synchronizacjami ma już własną). Pozostałe sekcje ekranu są
+zwinięte; w uzgodnieniu salda każde konto to jedna linia, rozwinięta od razu, gdy stan jest inny
+niż OK. Czat umie odpowiedzieć, czy dane są aktualne.
+
+Sekcja **Kopie** pokazuje datę ostatniej kopii bazy zrobionej przed aktualizacją i pozwala pobrać
+kopię bazy (`Pobierz kopię bazy`) oraz wszystkie transakcje (`Eksport transakcji CSV`, UTF-8,
+separator `;`; tekst zaczynający się jak formuła dostaje na początku apostrof).
+
+> **Uwaga:** oba pobrane pliki zawierają Twoje dane finansowe (kopia bazy całość). Przechowuj je
+> i usuwaj tak jak wyciągi bankowe.
 
 ## Kolejka „Do przejrzenia”
 

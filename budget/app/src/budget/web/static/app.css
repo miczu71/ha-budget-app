@@ -270,7 +270,7 @@ button:hover, a.button:hover { filter: brightness(1.12); }
 button.secondary { background: var(--surface-3); color: var(--text); }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 4px; }
 .ai-actions form { display: flex; align-items: center; gap: 8px; }
-.ai-card h3, #summaries h3 { font-size: 15px; margin: 16px 0 6px; }
+#ai h3, #summaries h3 { font-size: 15px; margin: 16px 0 6px; }
 .summary-preview { white-space: pre-wrap; font: inherit; font-size: 14px; background: var(--surface-2); border-radius: 8px; padding: 10px 12px; margin: 0 0 8px; }
 table.ai-eval td:not(:first-child), table.ai-eval th:not(:first-child) { text-align: right; }
 button:disabled, .htmx-request button { opacity: 0.6; cursor: progress; }
@@ -1184,3 +1184,29 @@ table.inv td.inv-items { max-width: 22rem; overflow-wrap: anywhere; }
 /* dwa kafle z długimi dopiskami: etykieta nad kwotą także na telefonie */
 .cmp-stats .stat { flex-direction: column; align-items: flex-start; }
 .cmp-stats .stat-label { flex: none; }
+
+/* E5: ekran Status — zwijane sekcje, tabela źródeł jako lista (bez przewijania w poziomie) */
+.fold > summary { list-style: none; cursor: pointer; min-height: var(--tap); display: flex; align-items: center; }
+.fold > summary::-webkit-details-marker, .check > summary::-webkit-details-marker { display: none; }
+.fold > summary h2 { margin: 0; }
+.fold > summary::before, .check > summary::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  background: var(--muted);
+  -webkit-mask: var(--i-chevron) center / contain no-repeat;
+  mask: var(--i-chevron) center / contain no-repeat;
+  transition: transform 0.15s;
+}
+.fold[open] > summary::before, .check[open] > summary::before { transform: rotate(90deg); }
+.fold[open] > summary { margin-bottom: 8px; }
+.check { border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.check > summary { list-style: none; cursor: pointer; min-height: var(--tap); display: flex; align-items: center; gap: 8px; }
+.check > summary > span:first-of-type { flex: 1; min-width: 0; }
+.check > summary > .badge { flex: none; }
+.check > summary::before { margin-right: 0; }
+.health-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; }
+.health-row > div { min-width: 0; overflow-wrap: anywhere; }
+.health-row form { flex: none; display: flex; flex-direction: column; align-items: end; }

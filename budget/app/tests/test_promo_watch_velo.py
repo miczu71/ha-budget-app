@@ -173,9 +173,13 @@ async def test_network_error_keeps_offer_and_alarms_after_error_days(
     w = promo_watch_velo.load(conn)
     assert w and w.error and "OSError" in w.error and not w.held and w.error_since == now(23)
     assert promo_watch_velo.rates(conn) is not None  # chwilowa awaria nie wstrzymuje
-    assert "velo_error" not in {i.kind for i in cards(conn, now(24))}
-    late = now(23 + promo_watch.ERROR_ALERT_DAYS)
-    assert "velo_error" in {i.kind for i in cards(conn, late)}
+
+    def stale(day: int) -> list[str]:
+        ctx = inbox.Context(now(day), Snapshot(conn))
+        return [i.kind for i in inbox.source_stale(conn, ctx, inbox.BalanceMemo())]
+
+    assert stale(25) == []  # ostatni udany odczyt 22.10: równo 3 dni to jeszcze nie „ponad”
+    assert stale(26) == ["source:promo_velo"]
 
 
 async def test_card_disappears_after_offer_ends(conn: sqlite3.Connection) -> None:

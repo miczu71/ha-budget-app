@@ -137,6 +137,13 @@ def kv_get(conn: sqlite3.Connection, key: str) -> Any:
     return json.loads(row["value"]) if row else None
 
 
+def keep_ok_at(raw: dict[str, Any]) -> None:
+    """Stan monitora sprzed `ok_at`: zanim nowy odczyt nadpisze `checked`, `checked` bez błędu
+    zostaje zapamiętane jako ostatni udany odczyt."""
+    if raw.get("checked") and not raw.get("error"):
+        raw.setdefault("ok_at", raw["checked"])
+
+
 def kv_set(conn: sqlite3.Connection, key: str, value: Any) -> None:
     """Zapis do `kv`; `None` usuwa klucz."""
     if value is None:

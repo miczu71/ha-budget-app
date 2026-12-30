@@ -10,6 +10,7 @@ import pytest
 
 from budget import inbox, invest
 from budget import invest_sources as src
+from budget.snapshot import Snapshot
 from budget.storage import db
 
 from .test_categorize_engine import conn
@@ -333,12 +334,13 @@ async def test_review_offer_is_ignored_until_confirmed(conn: sqlite3.Connection)
 
 
 def test_error_card_appears_after_three_days(conn: sqlite3.Connection) -> None:
-    ctx = inbox.Context(NOW, None, None)  # type: ignore[arg-type]  # dostawca czyta tylko `now`
-    db.kv_set(conn, src.KEY, {"error": "SourceError: x", "error_since": "2026-10-15T07:00:00"})
-    (item,) = inbox.invest_source_error(conn, ctx, None)  # type: ignore[arg-type]
-    assert item.kind == "invest_source_error" and item.link == "/invest"
-    db.kv_set(conn, src.KEY, {"error": "x", "error_since": "2026-10-18T07:00:00"})
-    assert inbox.invest_source_error(conn, ctx, None) == []  # type: ignore[arg-type]
+    ctx = inbox.Context(NOW, Snapshot(conn))
+    failed = "obligacje: SourceError: x"
+    db.kv_set(conn, src.KEY, {"error": failed, "error_since": "2026-10-15T07:00:00"})
+    (item,) = inbox.source_stale(conn, ctx, inbox.BalanceMemo())
+    assert item.kind == "source:invest:obligacje" and item.link == "/invest"
+    db.kv_set(conn, src.KEY, {"error": failed, "error_since": "2026-10-18T07:00:00"})
+    assert inbox.source_stale(conn, ctx, inbox.BalanceMemo()) == []
 
 
 async def test_rate_change_keeps_confirmation_and_corrected_bank(conn: sqlite3.Connection) -> None:

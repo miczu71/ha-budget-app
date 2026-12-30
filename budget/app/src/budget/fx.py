@@ -17,6 +17,8 @@ from typing import Any
 
 import httpx
 
+from budget.storage import db
+
 log = logging.getLogger(__name__)
 
 URL = "https://api.nbp.pl/api/exchangerates/rates/A/{cur}/{start}/{end}/"
@@ -25,6 +27,7 @@ LOOKBACK = 10  # dni wstecz szukania tabeli (weekend + święta)
 FRESH_DAYS = 4  # starsza tabela niż tyle dni = dociągnij nowe
 INVOICE_HISTORY = timedelta(days=200)  # zapas przed najstarszą fakturą w obcej walucie
 INVOICE_MAX_AGE = timedelta(days=5 * 365)  # starsza data faktury to zwykle błąd odczytu
+KEY = "fx_nbp"  # stan odczytu kursów dla kont (tabela źródeł)
 
 Fetch = Callable[[str, date, date], Awaitable[dict[date, Decimal]]]
 
@@ -104,8 +107,8 @@ class Rates:
 
 async def _pull(
     conn: sqlite3.Connection, cur: str, start: date, day: date, get: Fetch | None
-) -> None:
-    """Pobiera i zapisuje kursy jednej waluty; nieudane tylko loguje."""
+) -> str | None:
+    """Pobiera i zapisuje kursy jednej waluty; nieudane loguje i zwraca opis błędu."""
     try:
         found = await (get or fetch)(cur, start, day)
         if not found:  # np. waluta spoza tabeli A
@@ -113,14 +116,20 @@ async def _pull(
         store(conn, cur, found)
     except Exception as exc:  # sieć, NBP, baza
         log.warning("Kursy NBP %s nieudane (%s – %s): %r", cur, start, day, exc)
+        return f"{cur}: {type(exc).__name__}: {exc}"[:200]
+    return None
 
 
 async def refresh(
-    conn: sqlite3.Connection, day: date, get: Fetch | None = None, since: date | None = None
+    conn: sqlite3.Connection,
+    day: date,
+    get: Fetch | None = None,
+    since: date | None = None,
+    force: bool = False,
 ) -> None:
     """Dociąga kursy walut kont potrzebne do wyceny na `day` (od `since`, domyślnie `LOOKBACK` dni
     wstecz), gdy ostatnia tabela jest starsza niż `FRESH_DAYS`. Nigdy nie rzuca — brak kursu
-    oznacza tylko pozycję bez wyceny w majątku."""
+    oznacza tylko pozycję bez wyceny w majątku. `force` pobiera także świeże kursy."""
     try:
         rates = Rates(conn)
         currencies = [
@@ -130,11 +139,26 @@ async def refresh(
     except Exception:
         log.exception("Kursy NBP: odczyt bazy nieudany")
         return
+    errors = []
     for cur in sorted(currencies):
         found = rates.at(cur, day)
-        if since is None and found and found[0] >= day - timedelta(days=FRESH_DAYS):
+        if not force and since is None and found and found[0] >= day - timedelta(days=FRESH_DAYS):
             continue
-        await _pull(conn, cur, since or day - timedelta(days=LOOKBACK), day, get)
+        if error := await _pull(conn, cur, since or day - timedelta(days=LOOKBACK), day, get):
+            errors.append(error)
+    if currencies:
+        _record(conn, "; ".join(errors)[:300])
+
+
+def _record(conn: sqlite3.Connection, error: str) -> None:
+    """Stan dla tabeli źródeł; „kursy świeże, nic do pobrania” też jest udanym odczytem."""
+    now = db.now_iso()
+    raw = db.kv_get(conn, KEY) or {}
+    if error:
+        raw.update(checked=now, error=error, error_since=raw.get("error_since") or now)
+    else:
+        raw.update(checked=now, ok_at=now, error=None, error_since=None)
+    db.kv_set(conn, KEY, raw)
 
 
 async def refresh_invoices(conn: sqlite3.Connection, day: date, get: Fetch | None = None) -> None:

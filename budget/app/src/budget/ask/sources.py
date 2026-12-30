@@ -19,6 +19,7 @@ from budget import (
     card,
     flex,
     forecast,
+    health,
     invest,
     loan,
     loan_bank,
@@ -31,6 +32,7 @@ from budget import (
 )
 from budget.money import ZERO, pl
 from budget.recurring import schedule
+from budget.settings import Settings
 from budget.snapshot import Snapshot
 from budget.spending import month_label, month_start, parse_month
 
@@ -79,6 +81,7 @@ class Ctx:
     now: datetime
     month: date  # miesiąc z planu (bieżący, gdy źródło nie ma miesiąca)
     buffer: Decimal = ZERO  # bufor prognozy z opcji add-onu
+    settings: Settings = field(default_factory=Settings)  # które źródła danych są czytane
 
 
 Builder = Callable[[Ctx], SourceResult]
@@ -488,7 +491,32 @@ def _networth(c: Ctx) -> SourceResult:
     return res
 
 
+def _health(c: Ctx) -> SourceResult:
+    """Stan źródeł danych; teksty błędów zostają w panelu, nazwy banków i kont tylko w `label`."""
+    facts = []
+    private = 0
+    for row in health.rows(c.conn, c.settings, c.now):
+        llm_label = ""
+        if row.bank or row.key.startswith("promo_"):
+            private += 1
+            llm_label = f"[K{private}]"
+        read = (
+            f"ostatni udany odczyt {row.last_ok:%d.%m.%Y}"
+            if row.last_ok
+            else "brak udanego odczytu"
+        )
+        facts.append(Fact(row.label, f"{health.STATE_LABELS[row.state]} · {read}", llm_label))
+    return SourceResult("dane", facts, link="/status", link_label="Otwórz Status")
+
+
 REGISTRY: tuple[Source, ...] = (
+    Source(
+        "dane",
+        "Stan danych",
+        "czy dane są aktualne: stan i data ostatniego udanego odczytu banków, notowań, kursów, "
+        "rankingów i regulaminów",
+        _health,
+    ),
     Source(
         "payday",
         "Do wypłaty",
