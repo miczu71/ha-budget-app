@@ -631,6 +631,11 @@ def _drop_csv_txn(conn: sqlite3.Connection, txn_id: int, successor: int | None) 
                 "UPDATE txn SET kind = ?, kind_source = 'manual' WHERE id = ?",
                 (old["kind"], successor),
             )
+        conn.execute(  # osoba z kartą i skarbonka: API ich nie zna
+            "UPDATE txn SET card_holder_id = coalesce(card_holder_id, ?), "
+            "piggy_id = coalesce(piggy_id, ?) WHERE id = ?",
+            (old["card_holder_id"], old["piggy_id"], successor),
+        )
         if old["budget_flag"]:
             conn.execute(
                 "UPDATE txn SET budget_flag = ? WHERE id = ?", (old["budget_flag"], successor)
@@ -788,11 +793,11 @@ def _analyze(conn: sqlite3.Connection) -> tuple[dict[int, str], set[int]]:
     groups: dict[int, str] = {}
     savings: set[int] = set()
 
-    # L2: obciążenie konta A ↔ uznanie konta B, ta sama kwota, ≤ 3 dni, sygnał po którejś stronie
-    credits: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    # L2: obciążenie konta A ↔ uznanie konta B, ta sama kwota i waluta, ≤ 3 dni, sygnał po stronie
+    credits: dict[tuple[str, str], list[sqlite3.Row]] = defaultdict(list)
     for t in txns:
         if Decimal(t["amount"]) > 0:
-            credits[t["amount"]].append(t)
+            credits[t["currency"], t["amount"]].append(t)
     paired: set[int] = set()
     account_of = {int(t["id"]): int(t["account_id"]) for t in txns}
     for t in txns:
@@ -802,7 +807,7 @@ def _analyze(conn: sqlite3.Connection) -> tuple[dict[int, str], set[int]]:
         signal = _transfer_signal(t, own)
         d = date.fromisoformat(t["booking_date"])
         best: tuple[int, int] | None = None
-        for c in credits.get(money.fmt(-amount), []):
+        for c in credits.get((t["currency"], money.fmt(-amount)), []):
             cid = int(c["id"])
             if cid in paired or c["account_id"] == t["account_id"]:
                 continue

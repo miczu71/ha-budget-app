@@ -457,7 +457,14 @@ def _networth(c: Ctx) -> SourceResult:
     facts.append(Fact("Majątek netto", pl(nw.total, "PLN")))
     facts.append(Fact("Aktywa", pl(nw.assets, "PLN")))
     facts.append(Fact("Pasywa", pl(nw.liabilities, "PLN")))
-    for group in (*networth.LIQUID_GROUPS, networth.INVESTMENTS, networth.LOANS, networth.CARD):
+    groups = (
+        *networth.LIQUID_GROUPS,
+        networth.INVESTMENTS,
+        networth.LOANS,
+        networth.CARD,
+        networth.CARD_OVERPAID,
+    )
+    for group in groups:
         total = sum((x.amount for x in nw.components if x.group == group), ZERO)
         if total:
             facts.append(Fact(f"Grupa: {group}", pl(total, "PLN")))

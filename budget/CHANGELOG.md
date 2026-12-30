@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.87.5
+
+**Drobiazgi (audyt, etap 4).**
+
+- Aktywacja promocji „Nowe środki” na koncie-parkingu nie zrywa już powiązania z kontem nadrzędnym.
+- Osoba z kartą i przypisanie do skarbonki zostają, gdy transakcja z CSV zastępowana jest tą z banku.
+- Przelewy własne są parowane tylko w tej samej walucie.
+- Majątek: nadpłata karty jest liczona jako aktywo; encja ma nowy atrybut `loans` (LTV = kredyty / aktywa).
+- Licznik promocji pokazuje „0/5” zamiast „0/5.00”, a uzgodnienie salda „0.00” zamiast „-0.00”.
+- Skarbonki: podpis, co wchodzi w saldo; konto z saldem z banku nie pokazuje już „Odsetki 0,00”.
+- Kredyt na telefonie: wgrywanie harmonogramu nie przewija ekranu w bok.
+
 ## 0.87.4
 
 **Kopie i bezpieczeństwo (audyt, etap 3).**

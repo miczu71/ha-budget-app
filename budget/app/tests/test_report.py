@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from pathlib import Path
 
 from budget import ledger, report
@@ -53,3 +54,10 @@ def test_text_report_has_no_full_numbers() -> None:
     assert "== Księga ==" in text and "== Uzgodnienie salda ==" in text
     assert "#1: OK" in text
     assert not re.search(r"\d{9,}", text.replace(" ", ""))
+
+
+def test_balance_line_has_no_negative_zero() -> None:
+    check = ledger.BalanceCheck(
+        1, snapshot_checks=[("2026-09-10T06:00", Decimal("0"), Decimal("-0.00"))]
+    )
+    assert "-0.00" not in report.balance_line(check)

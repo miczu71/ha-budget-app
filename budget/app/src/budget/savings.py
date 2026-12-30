@@ -210,6 +210,7 @@ def activate_promo(
         promo_rate=promo_rate,
         promo_limit=str(funds),
         promo_until=(day + timedelta(days=days - 1)).isoformat(),
+        parking_for=acc.parking_for,
     )
 
 

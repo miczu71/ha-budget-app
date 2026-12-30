@@ -425,6 +425,8 @@ button.danger { color: var(--error); }
 .rule-form h2 { margin-top: 10px; }
 .rule-form .inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 8px; }
 .actions-row { display: flex; gap: 14px; align-items: center; }
+form.actions-row[enctype] { flex-wrap: wrap; }  /* pole pliku z etykietą nie mieści się obok przycisku na telefonie */
+form.actions-row[enctype] label { min-width: 0; max-width: 100%; }
 .leaf-list { list-style: none; padding: 0; margin: 8px 0; }
 .leaf-list li { margin-bottom: 6px; }
 form.rename { display: flex; gap: 6px; }

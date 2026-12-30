@@ -16,6 +16,7 @@ ASSET_GROUPS = (
     networth.SAVINGS,
     networth.PIGGIES,
     networth.INVESTMENTS,
+    networth.CARD_OVERPAID,
 )
 LIABILITY_GROUPS = (networth.LOANS, networth.CARD)
 

@@ -503,6 +503,7 @@ def net_worth_entities(
             _amount(nw.total),
             assets=_amount(nw.assets),
             liabilities=_amount(nw.liabilities),
+            loans=_amount(nw.loans),  # LTV = loans / assets (karta nie wchodzi)
             liquidity_months=None if nw.liquidity_months is None else str(nw.liquidity_months),
             ltv=None if nw.ltv is None else round(float(nw.ltv) * 100, 1),
             change_mom=_amount(mom.delta) if mom else None,

@@ -456,3 +456,36 @@ async def test_linked_savings_has_no_interest_form(
     await client.post("/savings", data=form)
     page = (await client.get("/piggy")).text
     assert "Konto A" in page and "Odsetki dopisane przez bank" not in page
+
+
+async def test_bank_linked_account_shows_no_zero_interest(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    conn = service.conn
+    form = {
+        "name": "Profit",
+        "account_number": NUMBER,
+        "opening_balance": "0",
+        "opening_date": "2026-09-01",
+        "base_rate": "3",
+    }
+    assert (await client.post("/savings", data=form)).status_code == 303
+    conn.execute(
+        "INSERT INTO account (id, kind, iban, currency, created_at) "
+        "VALUES (5, 'savings', ?, 'PLN', ?)",
+        ("PL" + NUMBER.replace(" ", ""), now_iso()),
+    )
+    conn.execute(
+        "INSERT INTO balance_snapshot (account_id, balance_type, amount, currency, fetched_at) "
+        "VALUES (5, 'ITAV', '1000.00', 'PLN', ?)",
+        (now_iso(),),
+    )
+    page = (await client.get("/piggy")).text
+    assert "Saldo z banku" in page
+    assert "Odsetki (szac., netto)" not in page
+
+
+async def test_piggy_balance_says_what_it_counts(client: httpx.AsyncClient) -> None:
+    await client.post("/piggy", data=NEW)
+    page = (await client.get("/piggy")).text
+    assert "saldo początkowe i przelewy na konto-cel" in page

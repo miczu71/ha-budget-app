@@ -240,3 +240,29 @@ def test_warranty_and_refunds_move_to_api_successor(
     assert [r[0] for r in conn.execute("SELECT txn_id FROM warranty")] == [new]
     rows = conn.execute("SELECT txn_id, matched_txn_id FROM refund_expect ORDER BY id")
     assert [tuple(r) for r in rows] == [(new, None), (None, new)]
+
+
+def test_card_holder_and_piggy_move_to_api_successor(
+    conn: sqlite3.Connection, accounts: tuple[int, int]
+) -> None:
+    cur, _ = accounts
+    data = csv_bytes(
+        cur_row("2026-09-10", "ZAKUP - FIZ. UŻYCIE KARTY", "ZAKUP X", "-20.00", "80.00"),
+        cur_row("2026-09-01", "PRZELEW PRZYCHODZĄCY", "WPŁATA", "100.00", "100.00"),
+    )
+    ledger.ingest_csv(conn, data)
+    holder = conn.execute(
+        "INSERT INTO card_holder (name, created_at) VALUES ('Osoba 1', '2026-09-01')"
+    ).lastrowid
+    pig = conn.execute(
+        "INSERT INTO piggy (name, account_number, created_at) VALUES ('Cel', ?, '2026-09-01')",
+        ("9" * 26,),
+    ).lastrowid
+    conn.execute(
+        "UPDATE txn SET card_holder_id = ?, piggy_id = ? WHERE amount = '-20.00'", (holder, pig)
+    )
+
+    api(conn, cur, [tx("R|1", "2026-09-10", "-20.00", "ZAKUP X")])
+
+    row = conn.execute("SELECT card_holder_id, piggy_id FROM txn WHERE source = 'eb'").fetchone()
+    assert tuple(row) == (holder, pig)

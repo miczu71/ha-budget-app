@@ -9,7 +9,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 
-from budget import ledger
+from budget import ledger, money
 from budget.ledger import BalanceCheck
 from budget.logging_utils import mask_iban
 
@@ -151,7 +151,7 @@ def balance_line(check: BalanceCheck) -> str:
             day, diff = check.day_mismatches[0]
             line += f" (pierwszy {day}: {diff:+})"
     for at, bank, calc in check.snapshot_checks:
-        line += f"; migawka {at[:16]}: bank {bank} / księga {calc}"
+        line += f"; migawka {at[:16]}: bank {money.fmt(bank)} / księga {money.fmt(calc)}"
     if check.note:
         line += f"; {check.note}"
     if check.base_at:

@@ -42,6 +42,7 @@ def test_sensor_state_and_attributes(conn: sqlite3.Connection) -> None:
     assert e.state == "-75000.00"
     assert e.attributes["assets"] == "25000.00" and e.attributes["liabilities"] == "100000.00"
     assert e.attributes["ltv"] == 400.0 and e.attributes["liquidity_months"] is None
+    assert e.attributes["loans"] == "100000.00"
     assert e.attributes["change_mom"] == "5000.00" and e.attributes["change_yoy"] is None
     assert e.attributes["stale"] == ["Tajne obligacje"]
 

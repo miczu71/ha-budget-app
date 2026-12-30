@@ -310,3 +310,9 @@ def test_no_cashless_reminders_before_edition_starts(ledger: sqlite3.Connection)
         i for i in inbox.items(snap, now, inbox.BalanceMemo()) if i.kind.startswith("promo")
     ]
     assert summary.promo_track_messages(ledger, today) == []
+
+
+def test_counter_target_has_no_decimals(ledger: sqlite3.Connection) -> None:
+    edition(ledger)
+    ledger.execute("UPDATE promo_condition SET target = '5.00' WHERE kind = 'cashless'")
+    assert str(cashless(ledger, date(2026, 12, 10)).target) == "5"

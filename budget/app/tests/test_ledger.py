@@ -752,3 +752,23 @@ def test_failed_commit_rolls_back() -> None:
     with pytest.raises(sqlite3.IntegrityError), ledger.transaction(conn):
         conn.execute("INSERT INTO c VALUES (1)")
     assert not conn.in_transaction
+
+
+def test_transfer_pairing_requires_same_currency(
+    conn: sqlite3.Connection, accounts: tuple[int, int]
+) -> None:
+    cur, other = accounts
+    now = "2026-09-10T00:00:00+00:00"
+    for account, amount, currency, kind in (
+        (cur, "-100.00", "EUR", "card_repayment"),
+        (other, "100.00", "PLN", "transfer_in"),
+    ):
+        conn.execute(
+            "INSERT INTO txn (account_id, status, booking_date, tx_date, amount, currency, "
+            "description, kind, kind_source, fingerprint, source, first_seen_at, updated_at) "
+            "VALUES (?, 'BOOK', '2026-09-10', '2026-09-10', ?, ?, 'X', ?, 'csv', ?, 'eb', ?, ?)",
+            (account, amount, currency, kind, f"fp{currency}", now, now),
+        )
+    ledger.rebuild_links(conn)
+    groups = [r[0] for r in conn.execute("SELECT transfer_group FROM txn ORDER BY id")]
+    assert groups[1] is None and groups[0] != groups[1]

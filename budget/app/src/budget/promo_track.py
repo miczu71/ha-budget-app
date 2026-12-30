@@ -324,6 +324,16 @@ def _progress(
     )
 
 
+def _target(kind: str, value: str | None) -> Decimal | None:
+    """Próg warunku; licznik transakcji bez groszy („0/5”, nie „0/5.00”)."""
+    if value is None:
+        return None
+    target = Decimal(value)
+    if kind in ("cashless", "payments") and target == target.to_integral_value():
+        return target.to_integral_value()
+    return target
+
+
 def _track(
     conn: sqlite3.Connection, t: sqlite3.Row, today: date, savings: AbstractSet[int]
 ) -> Track:
@@ -332,7 +342,7 @@ def _track(
             r["id"],
             r["kind"],
             r["label"],
-            Decimal(r["target"]) if r["target"] is not None else None,
+            _target(r["kind"], r["target"]),
             bool(r["done"]),
             bool(r["proposed"]),
             _progress(conn, r, t, today, savings),

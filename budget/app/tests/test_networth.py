@@ -8,7 +8,9 @@ from decimal import Decimal
 
 import pytest
 
+from budget import card as card_mod
 from budget import fx, invest, networth
+from budget.web.routes_networth import ASSET_GROUPS
 
 from .test_categorize_engine import add, conn
 from .test_loan import make as make_loan
@@ -320,3 +322,15 @@ def test_linked_account_in_history_uses_manual_estimate_not_todays_bank_balance(
     nw = networth.compute(conn, date(2026, 9, 15), past=True)
     assert next(c.amount for c in by_group(nw, networth.SAVINGS)) < Decimal(1100)
     assert not [c for c in by_group(nw, networth.ACCOUNTS) if c.amount == Decimal(4000)]
+
+
+def test_overpaid_card_is_an_asset(conn: sqlite3.Connection) -> None:
+    card_mod.set_limit(conn, "5000")
+    balance(conn, 2, "ITBD", "0.00")
+    balance(conn, 2, "ITAV", "5120.00")
+    nw = networth.compute(conn, DAY)
+    assert not by_group(nw, networth.CARD)
+    (over,) = by_group(nw, networth.CARD_OVERPAID)
+    assert over.amount == Decimal(120) and not over.liability
+    assert (nw.assets, nw.liabilities) == (Decimal(120), Decimal(0))
+    assert networth.CARD_OVERPAID in ASSET_GROUPS

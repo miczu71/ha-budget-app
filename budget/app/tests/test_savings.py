@@ -437,3 +437,12 @@ def test_interest_card_skips_zero_balance_no_rate_and_linked(conn: sqlite3.Conne
     conn.execute("UPDATE savings_account SET opening_date = '2026-08-15' WHERE id = ?", (aid,))
     bank_account(conn, "PL" + DIGITS, "100.00")
     assert _due(conn, 3) == []
+
+
+def test_activate_promo_keeps_parking_link(conn: sqlite3.Connection) -> None:
+    _, park = parking(conn)
+    parent = savings.get(conn, park).parking_for
+    savings.activate_promo(
+        conn, park, base_rate="0,5", promo_rate="5,25", new_funds="1000", start="2026-10-20"
+    )
+    assert savings.get(conn, park).parking_for == parent
