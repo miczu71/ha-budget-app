@@ -545,7 +545,7 @@ async def test_transactions_csv_escapes_formulas(
     lines = r.content.decode("utf-8-sig").splitlines()
     assert lines[0] == "data;konto;kwota;waluta;kontrahent;opis;kategoria"
     cells = lines[1].split(";", 4)
-    assert cells[2] == "-12.50" and cells[4].startswith("'=cmd;\"'@opis; z\"")
+    assert cells[2] == "-12,50" and cells[4].startswith("'=cmd;\"'@opis; z\"")
 
 
 @pytest.mark.parametrize("path", ["/status/backup.db", "/status/transactions.csv"])

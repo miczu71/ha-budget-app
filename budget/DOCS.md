@@ -186,7 +186,7 @@ niż OK. Czat umie odpowiedzieć, czy dane są aktualne.
 
 Sekcja **Kopie** pokazuje datę ostatniej kopii bazy zrobionej przed aktualizacją i pozwala pobrać
 kopię bazy (`Pobierz kopię bazy`) oraz wszystkie transakcje (`Eksport transakcji CSV`, UTF-8,
-separator `;`; tekst zaczynający się jak formuła dostaje na początku apostrof).
+separator `;`, kwoty z przecinkiem dziesiętnym; tekst zaczynający się jak formuła dostaje na początku apostrof).
 
 > **Uwaga:** oba pobrane pliki zawierają Twoje dane finansowe (kopia bazy całość). Przechowuj je
 > i usuwaj tak jak wyciągi bankowe.

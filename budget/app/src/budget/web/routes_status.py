@@ -66,7 +66,7 @@ def _cell(text: object) -> str:
 
 
 def transactions_csv(conn: sqlite3.Connection) -> str:
-    """Wszystkie transakcje; kwoty bez zmian, teksty zabezpieczone przed formułami."""
+    """Wszystkie transakcje; kwoty z przecinkiem, teksty chronione przed formułami."""
     split = split_parts(conn)
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";")
@@ -83,7 +83,7 @@ def transactions_csv(conn: sqlite3.Connection) -> str:
             (
                 t["day"],
                 _cell(t["account"]),
-                t["amount"],
+                t["amount"].replace(".", ","),
                 t["currency"],
                 _cell(t["party"]),
                 _cell(t["description"]),
