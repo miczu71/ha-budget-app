@@ -5,7 +5,7 @@ Audyt 2026-12-30, zakres zatwierdzony: wszystkie poprawki w 4 wydaniach, potem j
 | Etap | Wydanie | Cel | Budżet | Stan |
 |---|---|---|---|---|
 | E1 | 0.87.2 | liczby i push podsumowania | ok. 45 min | ✅ |
-| E2 | 0.87.3 | źródła i zadania w tle | ok. 45 min | ⬜ |
+| E2 | 0.87.3 | źródła i zadania w tle | ok. 45 min | 🔶 kod gotowy, przed wydaniem |
 | E3 | 0.87.4 | kopie i bezpieczeństwo | ok. 30 min | ⬜ |
 | E4 | 0.87.5 | drobiazgi | ok. 30 min | ⬜ |
 | E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | ⬜ |
@@ -20,6 +20,10 @@ z minionych miesięcy; trwały błąd usługi powiadomień ponawia się tylko do
 Rollback każdego etapu: kopia add-onu z aktualizacji (`backup=true`) i `git revert` commitów etapu.
 
 Repo `/config/addons/ha-budget-app`; ścieżki niżej względem `budget/app/src/budget/`.
+
+E2 (2026-12-30): kod w `8a78565` i `d109359` (lokalne, bez pusha), testy 2473/2473, ruff i mypy czyste;
+nowe parsery obligacji i rankingów sprawdzone na żywych stronach. Zostało (podetap `2-release`):
+sprawdzenie przyczyny błędu DNS o 7:00 (tylko odczyt), `simplify` → `code-review` → `release` → na żywo.
 
 ## Zasady wykonania (dla wykonawcy po `/clear`)
 - Skille: `roadmap` (kopia tego planu → `docs/ROADMAP_audyt_0_88.md`), `addon-conventions`, na każde
