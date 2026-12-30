@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.87.3
+
+**Źródła i zadania w tle (audyt, etap 2).**
+
+- Stawki obligacji znów się odczytują (nowy układ strony oferty).
+- Stawka ze strony nieodczytanej od ponad 7 dni jest oznaczona jako nieaktualna i nie wchodzi do porównań ani rekomendacji.
+- Nieudany odczyt jest ponawiany po 5, 15 i 60 minutach. Błąd samego modelu czeka do rana, a wpis z bloga nie przepada przez awarię AI.
+- Nieoczekiwany błąd nie zatrzymuje pętli w tle; zepsuty odczyt notowań nie blokuje powiadomień.
+- Gdy broker MQTT nie jest gotowy przy starcie, add-on czeka na niego i łączy się później.
+- Nieudane odnowienie zgody banku pokazuje komunikat zamiast błędu strony.
+- WIBOR 3M starszy niż 10 dni i puste rankingi są zgłaszane jako błąd.
+
 ## 0.87.2
 
 **Poprawki liczb i podsumowań (audyt, etap 1).**
