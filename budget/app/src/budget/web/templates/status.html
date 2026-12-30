@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% macro pct(a, b) %}{{ "%.0f" | format(100 * a / b) if b else "—" }}{% endmacro %}
 {% macro pp(a, b) %}{{ pct(a, b) }}{{ "%" if b }}{% endmacro %}
-{% macro fold(id, title, open) %}
-<details class="card fold" id="{{ id }}"{{ " open" if open }}>
+{% macro fold(id, title, open=False) %}
+<details class="card fold" id="{{ id }}"{{ " open" if open or opened == id }}>
   <summary><h2>{{ title }}</h2></summary>
   {{ caller() }}
 </details>
@@ -99,7 +99,7 @@
   <p class="small muted">Oba pliki zawierają Twoje dane finansowe — przechowuj je jak wyciąg z banku.</p>
 </section>
 
-{% call fold("requests", "Zapytania do banku dziś", opened == "requests") %}
+{% call fold("requests", "Zapytania do banku dziś") %}
   {% if requests %}
   <div class="table-wrap"><table>
     <thead><tr><th>Konto</th><th>Endpoint</th><th class="num">Bez PSU</th><th class="num">Z PSU</th></tr></thead>
@@ -141,7 +141,7 @@
   {% endfor %}
 {% endcall %}
 
-{% call fold("summaries", "Podsumowania na telefon", opened == "summaries") %}
+{% call fold("summaries", "Podsumowania na telefon") %}
   {% if not summaries.target %}
   <p class="muted">Wyłączone — ustaw usługę powiadomień (opcja <code>summary_notify_service</code>, np. <code>notify.&lt;grupa&gt;</code>) w konfiguracji add-onu.</p>
   {% else %}
@@ -159,7 +159,7 @@
   {% endfor %}
 {% endcall %}
 
-{% call fold("ai", "Podpowiedzi AI", opened == "ai") %}
+{% call fold("ai", "Podpowiedzi AI") %}
   {% if not ai.enabled %}
   <p class="muted">Wyłączone — ustaw adres routera (opcja <code>ai_base_url</code>) i klucz w konfiguracji add-onu.</p>
   {% else %}
@@ -208,7 +208,7 @@
   {% endif %}
 {% endcall %}
 
-{% call fold("chat-log", "Czat — ostatnie pytania", opened == "chat-log") %}
+{% call fold("chat-log", "Czat — ostatnie pytania") %}
   {% if not chat_log %}
   <p class="muted">Jeszcze nikt nie pytał w zakładce „Zapytaj”.</p>
   {% else %}
@@ -226,7 +226,7 @@
   {% endif %}
 {% endcall %}
 
-{% call fold("year-eval", "Prognoza roczna — pomiar", opened == "year-eval") %}
+{% call fold("year-eval", "Prognoza roczna — pomiar") %}
   <p class="small muted">Sprawdza na Twojej historii, jak trafiłaby prognoza wydatków spoza serii (mediana Flex, korekta na rzadkie wydatki, roczne bez serii) sporządzona 31 grudnia poprzedniego roku, wobec faktu w pełnych miesiącach tego roku. Serie, wpływy i deficyty pomija (obecne kwoty serii znają późniejsze zmiany, np. próg podatkowy), więc wynik mówi tylko o tej części wydatków — resztę oceń na ekranie „Rok”. Nic nie zmienia w danych.</p>
   <form method="post" action="{{ base }}/status/year-eval" hx-boost="true" hx-disabled-elt="find button">
     <button type="submit" class="secondary">Zmierz</button>
@@ -251,7 +251,7 @@
   {% endif %}
 {% endcall %}
 
-{% call fold("learn", "Kategoryzacja — pomiar", opened == "learn") %}
+{% call fold("learn", "Kategoryzacja — pomiar") %}
   {% set ls = learned_stats %}{% set decided = ls.confirmed + ls.corrected %}
   <p>Pamięć sprzedawcy na żywo: potwierdzone <strong>{{ ls.confirmed }}</strong>, poprawione <strong>{{ ls.corrected }}</strong>{% if decided %} (trafne {{ pp(ls.confirmed, decided) }}){% endif %} <span class="small muted">— decyzje w sekcji „Przypisane automatycznie” i na Transakcjach</span></p>
   <p class="small muted">Ile pracy z kolejką zdjęłoby automatyczne przypisanie: sprawdza na Twojej historii, miesiąc po miesiącu, co dałoby się przewidzieć z decyzji z wcześniejszych miesięcy. Nic nie zmienia w kategoriach.</p>
@@ -296,7 +296,7 @@
   {% endif %}
 {% endcall %}
 
-{% call fold("runs", "Ostatnie przebiegi", opened == "runs") %}
+{% call fold("runs", "Ostatnie przebiegi") %}
   <div class="table-wrap"><table>
     <thead><tr><th>Kiedy</th><th>Wyzwalacz</th><th>Wynik</th><th class="num">Nowe</th><th class="num">Zapytania</th><th>Szczegóły</th></tr></thead>
     <tbody>

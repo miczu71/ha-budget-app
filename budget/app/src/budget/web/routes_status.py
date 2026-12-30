@@ -37,6 +37,7 @@ from budget.suggest import engine as suggest
 from budget.suggest.client import AIError
 from budget.timing import timed
 from budget.web.common import Panel
+from budget.web.routes_transactions import split_parts
 
 log = logging.getLogger(__name__)
 
@@ -66,12 +67,7 @@ def _cell(text: object) -> str:
 
 def transactions_csv(conn: sqlite3.Connection) -> str:
     """Wszystkie transakcje; kwoty bez zmian, teksty zabezpieczone przed formułami."""
-    split: dict[int, list[str]] = {}
-    for row in conn.execute(
-        "SELECT s.txn_id, c.name FROM txn_split s JOIN category c ON c.id = s.category_id "
-        "ORDER BY s.txn_id, s.line"
-    ):
-        split.setdefault(row["txn_id"], []).append(row["name"])
+    split = split_parts(conn)
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";")
     writer.writerow(CSV_HEADER)
@@ -82,7 +78,7 @@ def transactions_csv(conn: sqlite3.Connection) -> str:
         "c.name AS category FROM txn t JOIN account a ON a.id = t.account_id "
         "LEFT JOIN category c ON c.id = t.category_id ORDER BY day, t.id"
     ):
-        category = ", ".join(split.get(t["id"], [])) or t["category"]
+        category = ", ".join(p["name"] for p in split.get(t["id"], [])) or t["category"]
         writer.writerow(
             (
                 t["day"],
@@ -169,11 +165,10 @@ def router(panel: Panel) -> APIRouter:
 
     def backup_at() -> str | None:
         """Data najnowszej kopii sprzed migracji (`<baza>.pre-NNN`)."""
-        path = service.settings.db_path
-        copies = path.parent.glob(f"{path.name}.pre-[0-9][0-9][0-9]")
-        newest = max((p.stat().st_mtime for p in copies), default=None)
-        if newest is None:
+        copies = db.backups(service.settings.db_path)
+        if not copies:
             return None
+        newest = copies[-1].stat().st_mtime
         return f"{datetime.fromtimestamp(newest, service.tz):%d.%m.%Y %H:%M}"
 
     def download(content: bytes, media: str, name: str) -> Response:

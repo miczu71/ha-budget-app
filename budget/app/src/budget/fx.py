@@ -155,9 +155,9 @@ def _record(conn: sqlite3.Connection, error: str) -> None:
     now = db.now_iso()
     raw = db.kv_get(conn, KEY) or {}
     if error:
-        raw.update(checked=now, error=error, error_since=raw.get("error_since") or now)
+        raw.update(error=error, error_since=raw.get("error_since") or now)
     else:
-        raw.update(checked=now, ok_at=now, error=None, error_since=None)
+        raw.update(ok_at=now, error=None, error_since=None)
     db.kv_set(conn, KEY, raw)
 
 

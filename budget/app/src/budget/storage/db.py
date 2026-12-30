@@ -86,10 +86,15 @@ def _backup(conn: sqlite3.Connection, path: Path, version: int) -> None:
             tmp.unlink()
         raise MigrationError(f"nie udała się kopia bazy przed migracją: {exc}") from exc
     # wg czasu, nie numeru: po przywróceniu starszej bazy wyższe numery są starsze
-    others = [p for p in path.parent.glob(f"{path.name}.pre-[0-9][0-9][0-9]") if p != target]
-    others.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
+    others = [p for p in backups(path) if p != target]
     for old in others[: -(KEEP_BACKUPS - 1)]:
         old.unlink()
+
+
+def backups(path: Path) -> list[Path]:
+    """Kopie `<baza>.pre-NNN`, od najstarszej."""
+    found = path.parent.glob(f"{path.name}.pre-[0-9][0-9][0-9]")
+    return sorted(found, key=lambda p: (p.stat().st_mtime_ns, p.name))
 
 
 def _statements(sql: str) -> list[str]:

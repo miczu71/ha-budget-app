@@ -554,9 +554,12 @@ class Service:
     def source_rows(self) -> list[health.Source]:
         return health.rows(self.conn, self.settings, self.now())
 
+    def _source_row(self, key: str) -> health.Source | None:
+        return next((r for r in self.source_rows() if r.key == key), None)
+
     async def refresh_source(self, key: str, psu: PsuHeaders | None = None) -> tuple[str, str]:
         """Odczyt jednego źródła na żądanie, z pominięciem „raz na dobę”: (poziom, komunikat)."""
-        row = next((r for r in self.source_rows() if r.key == key), None)
+        row = self._source_row(key)
         if row is None:
             return "error", "Nieznane źródło."
         busy = key in self._refreshing or bool(row.bank and self.lock.locked())
@@ -601,7 +604,7 @@ class Service:
                 await self.watch_promo_velo()
         except Exception:
             log.exception("Odświeżenie źródła %s nieudane", row.key)
-        after = next((r for r in self.source_rows() if r.key == row.key), None)
+        after = self._source_row(row.key)
         if after and not after.error and after.last_ok and after.last_ok >= started:
             return "ok", f"{row.label}: odświeżone."
         why = f" — {after.error}" if after and after.error else ""

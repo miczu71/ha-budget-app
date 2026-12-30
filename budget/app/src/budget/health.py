@@ -45,12 +45,12 @@ class Source:
     label: str
     last_ok: datetime | None
     state: str  # ok | stale | error | never
-    error: str = ""
-    error_since: datetime | None = None
-    link: str = "/status"
-    title: str = ""  # tytuł karty w dzwonku
-    hint: str = ""  # co znaczy brak danych (końcówka opisu karty)
-    bank: str = ""  # aspsp — tylko wiersze banku
+    error: str
+    error_since: datetime | None
+    link: str
+    title: str  # tytuł karty w dzwonku
+    hint: str  # co znaczy brak danych (końcówka opisu karty)
+    bank: str  # aspsp — tylko wiersze banku
 
 
 def _moment(value: object, now: datetime) -> datetime | None:
@@ -87,7 +87,18 @@ def _source(
     else:
         state = "stale" if (now.date() - last_ok.date()).days > days else "ok"
     since = _moment(raw.get("error_since"), now) if error else None
-    return Source(key, label, last_ok, state, error, since, link, title, hint, bank)
+    return Source(
+        key=key,
+        label=label,
+        last_ok=last_ok,
+        state=state,
+        error=error,
+        error_since=since,
+        link=link,
+        title=title,
+        hint=hint,
+        bank=bank,
+    )
 
 
 def _bank_error(
@@ -117,6 +128,7 @@ def _banks(conn: sqlite3.Connection, now: datetime) -> list[Source]:
     failures = sync_service.bank_failures(conn)
     out = []
     records = sessions.current_all(conn)
+    errors: dict[str, tuple[str, object]] = {}  # dziennik czytany raz na bank, nie na konto
     for record in records:
         for account in record.accounts:
             account_id = ledger.account_by_alias(conn, "eb_uid", account.uid or "")
@@ -126,18 +138,16 @@ def _banks(conn: sqlite3.Connection, now: datetime) -> list[Source]:
                 "SELECT display_name, product FROM account WHERE id = ?", (account_id,)
             ).fetchone()
             name = meta["display_name"] or meta["product"] or f"Konto #{account_id}"
-            snapshot = conn.execute(
-                "SELECT fetched_at FROM balance_snapshot WHERE account_id = ? "
-                "ORDER BY julianday(fetched_at) DESC LIMIT 1",
-                (account_id,),
-            ).fetchone()
+            snapshot = next(iter(ledger.latest_balances(conn, account_id).values()), None)
             raw: dict[str, object] = {"ok_at": snapshot["fetched_at"] if snapshot else None}
             if not record.active:
                 raw["error"] = "zgoda bankowa nieaktywna"
             elif count := failures.get(record.aspsp):
-                raw["error"], raw["error_since"] = _bank_error(
-                    conn, record.aspsp, count, prefixed=len(records) > 1
-                )
+                if record.aspsp not in errors:
+                    errors[record.aspsp] = _bank_error(
+                        conn, record.aspsp, count, prefixed=len(records) > 1
+                    )
+                raw["error"], raw["error_since"] = errors[record.aspsp]
             out.append(
                 _source(
                     now,

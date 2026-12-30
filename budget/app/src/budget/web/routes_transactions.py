@@ -68,15 +68,17 @@ def txn_row(conn: sqlite3.Connection, txn_id: int) -> sqlite3.Row | None:
     return row
 
 
-def split_parts(conn: sqlite3.Connection, ids: list[int]) -> dict[int, list[sqlite3.Row]]:
-    """Części podziału (M29) do podpisu w liście: {txn_id: [(name, amount)]}."""
+def split_parts(
+    conn: sqlite3.Connection, ids: list[int] | None = None
+) -> dict[int, list[sqlite3.Row]]:
+    """Części podziału (M29): {txn_id: [(name, amount)]}; bez `ids` — wszystkie transakcje."""
     out: dict[int, list[sqlite3.Row]] = {}
-    marks = ",".join("?" * len(ids))
+    where = "" if ids is None else f"WHERE s.txn_id IN ({','.join('?' * len(ids))}) "
     for row in conn.execute(
         "SELECT s.txn_id, c.name, s.amount FROM txn_split s "
-        f"JOIN category c ON c.id = s.category_id WHERE s.txn_id IN ({marks}) "
+        f"JOIN category c ON c.id = s.category_id {where}"
         "ORDER BY s.txn_id, s.line",
-        ids,
+        ids or [],
     ):
         out.setdefault(int(row["txn_id"]), []).append(row)
     return out

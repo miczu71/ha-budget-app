@@ -549,14 +549,12 @@ def source_stale(conn: sqlite3.Connection, ctx: Context, memo: BalanceMemo) -> l
     """Źródło bez udanego odczytu od ponad `SOURCE_ALERT_DAYS` dni (E5). Bank z nieudanymi
     przebiegami albo bez zgody i wstrzymany regulamin Velobanku mają własne karty."""
     out = []
-    failing = sync_service.bank_failures(conn)
-    inactive = {r.aspsp for r in sessions.current_all(conn) if not r.active}
     watch = promo_watch_velo.load(conn)
     for row in health.rows(conn, ctx.settings, ctx.now):
         since = row.last_ok or row.error_since
         if since is None or ctx.now - since <= timedelta(days=SOURCE_ALERT_DAYS):
             continue
-        if row.bank and (row.bank in failing or row.bank in inactive):
+        if row.bank and row.error:  # błąd banku = nieudane przebiegi albo brak zgody
             continue
         if row.key == "promo_velo" and watch and watch.held:
             continue
