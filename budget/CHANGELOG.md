@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.87.4
+
+**Kopie i bezpieczeństwo (audyt, etap 3).**
+
+- Na czas kopii zapasowej add-on jest zatrzymywany, więc baza w kopii jest spójna.
+- Przed zmianą układu bazy powstaje kopia `budget.db.pre-NNN` (zostają 3 ostatnie).
+- Nowsza biblioteka do czytania PDF (poprawki bezpieczeństwa).
+- Logi: dane wrażliwe są maskowane także w opisach błędów, a biblioteka połączenia z HA nie wypisuje treści wiadomości.
+- Za duży plik CSV (ponad 20 MB) jest odrzucany z komunikatem, zamiast wczytywać się w części.
+- Błąd zapisu do bazy nie zostawia otwartej transakcji.
+
 ## 0.87.3
 
 **Źródła i zadania w tle (audyt, etap 2).**
