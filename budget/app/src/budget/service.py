@@ -440,7 +440,6 @@ class Service:
         """Jeden przebieg `summaries` — nigdy nie rzuca. Nieudana wiadomość nie zatrzymuje
         pozostałych i ustawia `summary_retry` (ponowienie za godzinę); po przekroczeniu czasu
         odpowiedzi HA zwykle już ją przyjął, więc nie ma ponowienia."""
-        self.summary_retry = False
         if not self.settings.summary_notify_service or not self.ha.available:
             return
         try:
@@ -451,13 +450,18 @@ class Service:
                     self.invest_due,
                     self.settings.loan_rate_alert_pp,
                 )
+            self.summary_retry = False  # dopiero po `due`: jego błąd nie kasuje ponowienia
             for msg in due:
                 try:
                     await self.send_summary(msg)
                 except ServiceError as exc:
-                    log.warning("Podsumowanie %s niewysłane: %s", msg.kind, exc)
                     error = exc.__cause__
-                    if not (isinstance(error, HAError) and error.timed_out):
+                    if isinstance(error, HAError) and error.timed_out:
+                        log.warning(
+                            "Podsumowanie %s bez odpowiedzi HA, uznane za wysłane", msg.kind
+                        )
+                    else:
+                        log.warning("Podsumowanie %s niewysłane: %s", msg.kind, exc)
                         self.summary_retry = True
                         if isinstance(error, HAError) and error.status is None:
                             break  # HA nieosiągalne

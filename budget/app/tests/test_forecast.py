@@ -915,3 +915,32 @@ def test_held_both_dues_of_a_series_when_pending_covers_both() -> None:
     held = forecast.held([early, later], Decimal("600"), date(2026, 10, 5))
     p = forecast.project(free_now=Decimal("1000"), today=TODAY, dues=[early, later], held=held)
     assert [(e.held, e.amount) for e in p.events] == [(True, 0), (True, 0)]
+
+
+def test_piggy_covers_only_the_earliest_due_of_its_series() -> None:
+    early = due(1, date(2026, 9, 30), "300", "out", sch.LATE)
+    later = due(1, date(2026, 10, 20), "300", "out")
+    p = forecast.project(
+        free_now=Decimal("1000"), today=TODAY, dues=[early, later], covered=frozenset({1})
+    )
+    assert [(e.covered, e.amount) for e in p.events] == [(True, 0), (False, Decimal("-300"))]
+
+
+def test_old_due_from_before_the_series_first_payment_is_not_carried(
+    conn: sqlite3.Connection,
+) -> None:
+    sid = serie(conn, "media", "300.00")
+    conn.execute("UPDATE series SET anchor_day = 3 WHERE id = ?", (sid,))
+    add(conn, "-300.00", "transfer_out", "media", "ODBIORCA media", day="2026-12-30")
+    engine.recategorize(conn)
+    assert sch.carried(Snapshot(conn), date(2027, 1, 2)) == []
+
+
+def test_carried_income_counts_but_is_not_the_next_payday(conn: sqlite3.Connection) -> None:
+    late_month_serie(conn, direction="in")
+    snapshot(conn, 1, "ITAV", "5000.00", "2027-01-02T08:00:00+01:00")
+    today = date(2027, 1, 2)
+    f = forecast.for_today(Snapshot(conn), today, datetime(2027, 1, 2, 12, tzinfo=WAW))
+    assert f is not None
+    assert f.payday == date(2027, 1, 28)
+    assert date(2026, 12, 28) in [d.due for d in f.inflows]

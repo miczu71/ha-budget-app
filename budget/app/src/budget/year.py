@@ -282,12 +282,13 @@ def build(snap: Snapshot, today: date, buffer: Decimal = ZERO) -> Projection | N
     )
     months = _horizon_months(today)
     dues = {m: schedule.for_month(snap, m, today).rows for m in months}
-    dues[months[0]] = schedule.carried(snap, today) + dues[months[0]]
+    carried = schedule.carried(snap, today)  # poza zdarzeniami: kwoty z minionego miesiąca
     events = year_events.active(snap.conn)
     flex_month = past.flex if manual is None else manual
 
     def run(chosen: list[year_events.Event]) -> Projection:
         applied, extra = year_events.apply(chosen, dues, months)
+        applied[months[0]] = carried + applied[months[0]]
         projected = project(
             start_balance=start,
             today=today,

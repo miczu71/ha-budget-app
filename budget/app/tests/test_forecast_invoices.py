@@ -469,3 +469,16 @@ async def test_home_tile_without_bills_has_no_bill_cell(service: Service) -> Non
     async with _client(service) as client:
         page = (await client.get("/")).text
     assert "Faktury (" not in page
+
+
+def test_build_piggy_spent_on_a_bill_does_not_pay_the_next_due(conn: sqlite3.Connection) -> None:
+    sid = serie(conn, "tauron", "300.00")
+    conn.execute("UPDATE series SET anchor_day = 28 WHERE id = ?", (sid,))
+    for day in ("2026-10-28", "2026-11-28"):
+        add(conn, "-300.00", "transfer_out", f"tauron {day}", "ODBIORCA tauron", day=day)
+    snapshot(conn, 1, "ITAV", "5000.00", "2027-01-02T08:00:00+01:00")
+    piggy_of(conn, target="", due_date="", series_id=sid, opening_balance="300")
+    inv(conn, "300.00", "2026-12-28")  # zaległy termin z grudnia
+    fc = forecast_of(conn, today=date(2027, 1, 2))
+    assert [e.covered for e in bill_events(fc)] == [True]
+    assert [(d.due, d.series.id) for d in fc.outflows] == [(date(2027, 1, 28), sid)]

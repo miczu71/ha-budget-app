@@ -604,3 +604,23 @@ def test_series_dead_before_the_month_is_not_revived(conn: sqlite3.Connection) -
     end(conn, serie(conn, "kredyt", "2300.00"), "2026-09-07")
     a = build(conn, "2026-08-01").auto
     assert a is not None and a.series_lines == []
+
+
+def test_month_after_the_last_payment_does_not_reserve_the_ended_series(
+    conn: sqlite3.Connection,
+) -> None:
+    pay(conn, "9000.00", "2026-07")
+    pay(conn, "9000.00", "2026-08")
+    for m in months("2026-03", 5):  # marzec–lipiec, w sierpniu już nic
+        spend(conn, "2300.00", m, "kredyt")
+    end(conn, serie(conn, "kredyt", "2300.00"), "2026-09-07")
+    a = build(conn, "2026-08-01").auto
+    assert a is not None and a.series_lines == []
+
+
+def test_ended_income_series_does_not_enter_the_pool(conn: sqlite3.Connection) -> None:
+    pay(conn, "9000.00", "2026-07")
+    pay(conn, "9000.00", "2026-08")
+    end(conn, serie(conn, "pensja", "9000.00", direction="in"), "2026-09-07")
+    a = build(conn, "2026-08-01").auto
+    assert a is not None and a.series_lines == []

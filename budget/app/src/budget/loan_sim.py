@@ -146,9 +146,12 @@ def _after_reset(
         return None
     # punkt odniesienia: ta sama rata po starej stopie, z harmonogramu banku, gdy obowiązuje
     old = {r.day.replace(day=1): r.payment for r in [*before, *loan_bank.effective(conn, lo)]}
+    current = old.get(new.day.replace(day=1))
+    if current is None:  # po starej stawce kredyt byłby już spłacony
+        return None
     return Forecast(
         reset, quote[1], quote[0], final, loan.trim_rate(lo.rate + quote[1] - lo.reference_rate),
-        new.payment, old[new.day.replace(day=1)], lo.reference_index,
+        new.payment, current, lo.reference_index,
     )  # fmt: skip
 
 

@@ -283,7 +283,7 @@ def pool_series(snap: Snapshot, month: date | None = None) -> Pool:
         plans = snap.series_plans()
         after = add_months(month, 1)
         for s, txns, until in _ended(snap):
-            since = add_months(month, -schedule.STEP[s.cadence])
+            since = add_months(month, 1 - schedule.STEP[s.cadence])
             if (
                 s.direction == "out"
                 and until >= after

@@ -19,6 +19,7 @@ from budget.storage import db
 
 from .test_categorize_engine import conn
 from .test_flex import months, pay, serie
+from .test_forecast import late_month_serie, snapshot
 from .test_web import _client, service
 from .test_year import TODAY, balance, due, seeded
 
@@ -354,3 +355,20 @@ async def test_year_page_events_flow(service: Service) -> None:
         assert bad.status_code in (200, 303) and len(year_events.active(c)) == 1
         await client.post(f"/year/events/{e.id}/delete")
     assert year_events.active(c) == []
+
+
+def test_amount_change_does_not_reprice_the_carried_due(conn: sqlite3.Connection) -> None:
+    sid = late_month_serie(conn)  # 300 zł, termin 28., grudzień niezapłacony
+    snapshot(conn, 1, "ITAV", "5000.00", "2027-01-02T08:00:00+01:00")
+    year_events.add(
+        conn,
+        kind="series_amount",
+        mode="plan",
+        name="Podwyżka",
+        amount=D("400"),
+        start=date(2027, 1, 1),
+        series_id=sid,
+    )
+    p = year.build(Snapshot(conn), date(2027, 1, 2))
+    assert p is not None
+    assert p.months[0].series_out == D("700")  # 28.12 po staremu + 28.01 po nowemu

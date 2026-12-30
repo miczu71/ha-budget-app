@@ -594,7 +594,8 @@ def build(
         dues=dues,
         payday_id=payday_id,
         piggy_out=piggy.total_to_transfer(piggies),
-        covered=covered,
+        # skarbonka wydana na fakturę nie płaci już następnego terminu tej serii
+        covered=covered - {d.series.id for d in replaced.values()},
         held=held(uncovered, balances.pending, as_of),
         bills=bills,
         covered_bills=covered_bills,
