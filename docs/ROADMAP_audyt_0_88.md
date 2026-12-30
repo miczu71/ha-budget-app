@@ -7,7 +7,7 @@ Audyt 2026-12-30, zakres zatwierdzony: wszystkie poprawki w 4 wydaniach, potem j
 | E1 | 0.87.2 | liczby i push podsumowania | ok. 45 min | ✅ |
 | E2 | 0.87.3 | źródła i zadania w tle | ok. 45 min | ✅ |
 | E3 | 0.87.4 | kopie i bezpieczeństwo | ok. 30 min | ✅ |
-| E4 | 0.87.5 | drobiazgi | ok. 30 min | ⬜ |
+| E4 | 0.87.5 | drobiazgi | ok. 30 min | ✅ |
 | E5 | 0.88.0 | Zdrowie danych | ok. 60 min po wywiadzie | ⬜ |
 
 Stan 2026-12-30: **E1 wydane jako 0.87.2** (`79dceb5`, CI zielone, na żywo sprawdzone /year, /invest,
@@ -37,6 +37,17 @@ Kopię `budget.db.pre-NNN` sprawdzają tylko testy (E3 nie ma migracji). `pypdf`
 końcowe spacje. CI instaluje teraz `requirements.txt`; test porównuje zainstalowane wersje z obrazem
 (`uv.lock` jest poza repo). Pominięty serwer dev z realnymi danymi. Wtyczka playwright była wylogowana
 z HA — zrzutu nie ma. Następny krok: **E4**.
+
+E4 (2026-12-30): **wydane jako 0.87.5** (`84d7fd4`, CI zielone, testy 2502/2502, add-on zaktualizowany
+z kopią). Na żywo: wersja 0.87.5, /networth, /piggy, /loan i /status odpowiadają, logi bez błędów.
+Poziome przewijanie /loan sprawdzone tylko lokalnie (wtyczka playwright wylogowana z HA); nowe parowanie
+przelewów na kopii danych dev nie zmienia żadnego powiązania. Osobny przegląd bezpieczeństwa pominięty
+(diff dodaje tylko parametryzowany SQL). Następny krok: **E5** (najpierw wywiad).
+
+Świadomie nieruszone po E4: parowanie wpływu w granicach banku (`promo_track.py` `_within_bank`) bez
+waluty; rekonstrukcja historii majątku przycina dawną nadpłatę karty do 0 i nie ma testu na dzisiejszą
+nadpłatę; `activate_promo` na koncie parkującym, którego rodzic sam stał się parkującym, zgłosi błąd; przy
+wielu kartach strażnik limitu sprawdza tylko pierwsze konto karty.
 
 ## Zasady wykonania (dla wykonawcy po `/clear`)
 - Skille: `roadmap` (kopia tego planu → `docs/ROADMAP_audyt_0_88.md`), `addon-conventions`, na każde
