@@ -387,3 +387,8 @@ def test_account_months_only_from_promo_phrases() -> None:
         entry("Konto Y", "/smart/konto-y?id=31", "5,00 %", cond=cond), "account"
     )
     assert a.months is None
+
+
+def test_ranking_with_only_zero_rates_is_an_error() -> None:
+    with pytest.raises(src.SourceError):
+        src.parse_ranking(entry("Lokata Z", "/smart/z?id=1", "0,00 %"), "deposit")

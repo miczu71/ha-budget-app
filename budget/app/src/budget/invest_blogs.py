@@ -22,6 +22,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from budget.invest_sources import Get, fetch
+from budget.logging_utils import describe
 from budget.settings import Settings
 from budget.storage import db
 from budget.suggest import client
@@ -292,9 +293,12 @@ async def refresh(
         try:
             if isinstance(page, BaseException):
                 raise page
-            posts += parse_feed(page)
+            found = parse_feed(page)
+            if not found:  # zmiana układu kanału nie może wyglądać jak cisza
+                raise FeedError("kanał bez wpisów")
+            posts += found
         except Exception as exc:  # sieć, zmiana układu — ma być widoczne w panelu
-            log.warning("Kanał %s nieczytelny: %s", url, exc)
+            log.warning("Kanał %s nieczytelny: %s", url, describe(exc))
             errors.append(f"{url.split('/')[2]}: {type(exc).__name__}: {exc}")
     today = now.date()
     used = int(suggest.usage(conn, today, USAGE_KEY).get("calls", 0))

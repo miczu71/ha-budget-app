@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from budget import wibor
+from budget.logging_utils import describe
 from budget.spending import add_months
 from budget.storage import db
 
@@ -83,7 +84,7 @@ async def refresh(
                 known.update(await (get_polstr or wibor.fetch_polstr_all)())
             raw.update(error=None, done=today.isoformat())
         except Exception as exc:  # sieć, zmiana układu strony — widoczne pod wykresem
-            log.warning("Historia %s nieudana: %s", index, exc)
+            log.warning("Historia %s nieudana: %s", index, describe(exc))
             raw["error"] = f"{type(exc).__name__}: {exc}"[:200]
         finally:  # także przy zamykaniu add-onu w trakcie dociągania
             raw["quotes"] = wibor.dump_quotes(known)

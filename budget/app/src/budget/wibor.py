@@ -21,6 +21,7 @@ from decimal import Decimal, InvalidOperation
 
 import httpx
 
+from budget.logging_utils import describe
 from budget.storage import db
 
 log = logging.getLogger(__name__)
@@ -164,9 +165,11 @@ class Source:
     stale_days: int | None = None  # None = wiek najnowszego notowania nie jest sprawdzany
 
 
+WIBOR_STALE_DAYS = 10  # święta to najwyżej 5 dni bez notowania
+
 # klucze jak `loan.INDEXES` (tam są etykiety)
 SOURCES = {
-    "WIBOR3M": Source("wibor", FIXING_LAG, LOOKBACK, fetch),
+    "WIBOR3M": Source("wibor", FIXING_LAG, LOOKBACK, fetch, WIBOR_STALE_DAYS),
     "POLSTR1M": Source("polstr1m", 0, 1, fetch_polstr, POLSTR_STALE_DAYS),
 }
 
@@ -244,7 +247,7 @@ async def refresh(
             raise WibError(f"Najnowsze notowanie na stronie jest z {latest}")
         raw.update(error=None, error_since=None)
     except Exception as exc:  # sieć, zmiana układu strony — wszystko ma być widoczne w panelu
-        log.warning("Odczyt %s nieudany: %s", index, exc)
+        log.warning("Odczyt %s nieudany: %s", index, describe(exc))
         raw["error"] = f"{type(exc).__name__}: {exc}"[:200]
         if not raw.get("error_since"):
             raw["error_since"] = now.isoformat()

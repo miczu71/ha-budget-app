@@ -38,7 +38,7 @@ from budget import (
 )
 from budget import forecast as forecast_mod
 from budget import year as year_mod
-from budget.logging_utils import mask_iban
+from budget.logging_utils import describe, mask_iban
 from budget.recurring import schedule
 from budget.snapshot import Snapshot
 from budget.spending import month_start
@@ -615,11 +615,13 @@ class Publisher:
                             task = asyncio.create_task(self._on_sync_now())
                             self._tasks.add(task)
                             task.add_done_callback(self._tasks.discard)
-            except aiomqtt.MqttError as exc:
+            except Exception as exc:  # pętla MQTT nie może umrzeć
                 self._client = None
                 delay = RECONNECT_DELAY[min(attempt, len(RECONNECT_DELAY) - 1)]
                 attempt += 1
-                log.warning("MQTT rozłączone (%s) — ponowna próba za %d s", exc, delay)
+                if not isinstance(exc, aiomqtt.MqttError):
+                    log.exception("Nieoczekiwany błąd MQTT")
+                log.warning("MQTT rozłączone (%s) — ponowna próba za %d s", describe(exc), delay)
                 await asyncio.sleep(delay)
             finally:
                 self._client = None

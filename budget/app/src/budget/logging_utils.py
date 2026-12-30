@@ -12,6 +12,11 @@ _CODE_RE = re.compile(r"((?:[?&]|\b)code=)[^&\s\"']+")
 _API_KEY_RE = re.compile(r"\b(sk|freellmapi)-[\w-]{12,}")
 
 
+def describe(exc: BaseException) -> str:
+    """Treść wyjątku do logu; wiele błędów sieci ma ją pustą — wtedy nazwa typu."""
+    return str(exc) or type(exc).__name__
+
+
 def mask_iban(iban: str | None) -> str:
     """`PL61109010140000071219812874` → `PL** **** … 2874`."""
     if not iban:

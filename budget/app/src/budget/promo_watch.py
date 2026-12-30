@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
+from budget.logging_utils import describe
 from budget.spending import MONTHS_GEN
 from budget.storage import db
 
@@ -170,7 +171,7 @@ async def refresh(
     try:
         ed = parse(await get_text())
     except Exception as exc:  # sieć, PDF, zmiana układu — wszystko ma być widoczne w panelu
-        log.warning("Odczyt regulaminu Profit nieudany: %s", exc)
+        log.warning("Odczyt regulaminu Profit nieudany: %s", describe(exc))
         raw["error"] = f"{type(exc).__name__}: {exc}"[:200]
         if not raw.get("error_since"):
             raw["error_since"] = now.isoformat()

@@ -20,6 +20,7 @@ from html.parser import HTMLParser
 
 import httpx
 
+from budget.logging_utils import describe
 from budget.promo_watch import WatchError
 from budget.storage import db
 
@@ -264,7 +265,7 @@ async def refresh(
     try:
         page = await get_page()
     except Exception as exc:  # sieć i wszystko inne z pobrania — ostatnia edycja zostaje
-        log.warning("Odczyt regulaminu Velobanku nieudany: %s", exc)
+        log.warning("Odczyt regulaminu Velobanku nieudany: %s", describe(exc))
         err = exc
     else:
         try:

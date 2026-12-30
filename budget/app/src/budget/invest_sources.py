@@ -26,6 +26,7 @@ from decimal import Decimal, InvalidOperation
 import httpx
 
 from budget import invest
+from budget.logging_utils import describe
 from budget.storage import db
 
 log = logging.getLogger(__name__)
@@ -221,9 +222,9 @@ def _entry(chunk: str, kind: str) -> Found | None:
 def parse_ranking(page: str, kind: str) -> list[Found]:
     """Najlepsze wpisy rankingu lokat (`deposit`) albo kont (`account`) o stawce > 0."""
     entries = [e for chunk in page.split('class="offers__item "')[1:] if (e := _entry(chunk, kind))]
-    if not entries:
+    if not (offers := [e for e in entries if e.rate > 0]):
         raise SourceError("Nie znaleziono ofert w rankingu")
-    return [e for e in entries if e.rate > 0][:TOP]
+    return offers[:TOP]
 
 
 # --- zapis ---------------------------------------------------------------------------------------
@@ -380,7 +381,7 @@ async def refresh(conn: sqlite3.Connection, now: datetime, get: Get = fetch) -> 
     errors = []
     for label, res in zip(labels, results, strict=True):
         if isinstance(res, Exception):
-            log.warning("Odczyt źródła %s nieudany: %s", label, res)
+            log.warning("Odczyt źródła %s nieudany: %s", label, describe(res))
             errors.append(f"{label}: {type(res).__name__}: {res}")
     if not errors:
         raw["checked"] = (

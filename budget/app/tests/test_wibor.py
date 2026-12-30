@@ -252,9 +252,11 @@ async def test_polstr_page_older_than_ten_days_is_an_error(
     assert wibor.quotes(conn, "POLSTR1M") == {day: Decimal("3.60")}
 
 
-async def test_old_wibor_page_is_not_an_error(conn: sqlite3.Connection) -> None:
+async def test_wibor_page_that_stopped_updating_is_an_error(conn: sqlite3.Connection) -> None:
     await wibor.refresh(conn, NOW, "WIBOR3M", (), feed({None: (date(2026, 9, 1), "3.80")}))
-    assert wibor.error(conn, "WIBOR3M") is None
+    err = wibor.error(conn, "WIBOR3M")
+    assert err is not None and "2026-09-01" in err[0]
+    assert wibor.quotes(conn, "WIBOR3M")  # notowanie i tak zostaje
 
 
 async def test_trimming_keeps_quotes_covering_wanted_days(conn: sqlite3.Connection) -> None:

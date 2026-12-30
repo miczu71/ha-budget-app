@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 import os
 
+import httpx
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 
 from budget import sessions
 from budget.eb_client import EBAuthError, EBError, load_private_key
+from budget.logging_utils import describe
 from budget.service import ServiceError
 from budget.web.common import Panel
 from budget.web.routes_status import psu_from_request
@@ -78,6 +80,10 @@ def router(panel: Panel) -> APIRouter:
             return panel.redirect(
                 request, "/bank", f"Enable Banking: {exc.status} {exc.code or ''}", "error"
             )
+        except httpx.HTTPError as exc:
+            return panel.redirect(
+                request, "/bank", f"Enable Banking nieosiągalny ({describe(exc)}).", "error"
+            )
         await service.refresh()
         return panel.redirect(
             request,
@@ -103,6 +109,10 @@ def router(panel: Panel) -> APIRouter:
             return panel.redirect(
                 request, "/bank", f"Enable Banking: {exc.status} {exc.code or ''}", "error"
             )
+        except httpx.HTTPError as exc:
+            return panel.redirect(
+                request, "/bank", f"Enable Banking nieosiągalny ({describe(exc)}).", "error"
+            )
         panel.flash.append(
             ("ok", "Link do banku gotowy — otwórz go, przejdź SCA i wklej adres zwrotny.")
         )
@@ -118,6 +128,10 @@ def router(panel: Panel) -> APIRouter:
         except EBError as exc:
             return panel.redirect(
                 request, "/bank", f"Enable Banking: {exc.status} {exc.code or ''}", "error"
+            )
+        except httpx.HTTPError as exc:
+            return panel.redirect(
+                request, "/bank", f"Enable Banking nieosiągalny ({describe(exc)}).", "error"
             )
         # Pełne okno 90 dni z nagłówkami PSU — użytkownik jest obecny, limit nie obowiązuje
         try:

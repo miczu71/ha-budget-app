@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from functools import partial
@@ -54,6 +54,7 @@ from budget import forecast as forecast_mod
 from budget.categorize import engine as categorize
 from budget.eb_client import EBClient, EBError, PsuHeaders
 from budget.ha_client import HAClient, HAError
+from budget.logging_utils import describe
 from budget.recurring import detect
 from budget.settings import Settings, SettingsError, resolve_private_key_path
 from budget.snapshot import Snapshot
@@ -67,6 +68,8 @@ PAYDAY_PUSH_DAYS = 3  # wypłata wykryta przy synchronizacji bywa o dzień spó�
 PUSHED_KEY = "alerts_pushed"  # kv (M39 E2): {str(txn_id): data transakcji ISO} wysłanych pushy
 
 SESSION_CHECK_EVERY = timedelta(hours=6)
+LOOP_PAUSE = 300  # s — przerwa po nieoczekiwanym błędzie pętli w tle
+SOURCE_RETRIES = (300, 900, 3600)  # s — kolejne ponowienia nieudanych odczytów po porannym
 RATE_RETRY = 3600  # s — ponowny odczyt notowania w dniu zmiany stopy kredytu (M41 E5b)
 REFRESH_DEBOUNCE = 2.0  # s — seria zapisów w panelu = jedno odświeżenie encji
 MIDNIGHT_OFFSET = timedelta(seconds=5)
@@ -297,20 +300,22 @@ class Service:
         try:
             await self.sync("button")
         except ServiceError as exc:
-            log.warning("Synchronizacja z przycisku: %s", exc)
+            log.warning("Synchronizacja z przycisku: %s", describe(exc))
 
     async def scheduler(self) -> None:
         while True:
-            at = sync_service.next_run(self.now(), self.settings.sync_times)
-            log.info("Następna synchronizacja: %s", at.strftime("%Y-%m-%d %H:%M"))
-            await asyncio.sleep(max((at - self.now()).total_seconds(), 1))
             try:
-                await self.sync("schedule")
-            except ServiceError as exc:
-                log.warning("Synchronizacja pominięta: %s", exc)
-                await self.refresh()
+                at = sync_service.next_run(self.now(), self.settings.sync_times)
+                log.info("Następna synchronizacja: %s", at.strftime("%Y-%m-%d %H:%M"))
+                await asyncio.sleep(max((at - self.now()).total_seconds(), 1))
+                try:
+                    await self.sync("schedule")
+                except ServiceError as exc:
+                    log.warning("Synchronizacja pominięta: %s", describe(exc))
+                    await self.refresh()
             except Exception:  # pętla harmonogramu nie może umrzeć
-                log.exception("Nieoczekiwany błąd synchronizacji")
+                log.exception("Błąd pętli synchronizacji")
+                await asyncio.sleep(LOOP_PAUSE)
 
     async def session_watch(self) -> None:
         """Status zgody z `GET /sessions` (Enable Banking — bez limitu banku) co kilka godzin."""
@@ -327,7 +332,7 @@ class Service:
                     async with self.eb_client() as eb:
                         await sessions.refresh_status(self.conn, eb)
                 except (EBError, ServiceError, OSError, httpx.HTTPError) as exc:
-                    log.warning("Sprawdzenie zgody nieudane: %s", exc)
+                    log.warning("Sprawdzenie zgody nieudane: %s", describe(exc))
                 except Exception:
                     log.exception("Nieoczekiwany błąd sprawdzania zgody")
             await self.refresh()
@@ -461,7 +466,7 @@ class Service:
                             "Podsumowanie %s bez odpowiedzi HA, uznane za wysłane", msg.kind
                         )
                     else:
-                        log.warning("Podsumowanie %s niewysłane: %s", msg.kind, exc)
+                        log.warning("Podsumowanie %s niewysłane: %s", msg.kind, describe(exc))
                         self.summary_retry = True
                         if isinstance(error, HAError) and error.status is None:
                             break  # HA nieosiągalne
@@ -534,6 +539,8 @@ class Service:
             if invest_sources.due(self.conn, now):
                 await invest_sources.refresh(self.conn, now)
                 await invest_blogs.refresh(self.conn, self.settings, now)
+            elif self._read_failed(invest_blogs.KEY):
+                await invest_blogs.refresh(self.conn, self.settings, now)
         except Exception:  # pętla podsumowań nie może umrzeć
             log.exception("Błąd odczytu ofert inwestycyjnych")
 
@@ -591,25 +598,56 @@ class Service:
         kredytu czeka na notowanie albo wysyłka się nie udała, dochodzą godzinne obiegi z samym
         notowaniem i pushami."""
         morning: datetime | None = None  # pora następnego pełnego obiegu
+        retries: list[int] = []
         while True:
-            now = self.now()
-            full = morning is None or now >= morning
-            if full:
-                morning = summary.next_send(now)
-                await self.watch_promo()
-                await self.watch_promo_velo()
-            await self.watch_wibor()
-            if full:
-                await self.watch_invest()
-                await self.watch_invest_why()
-            await self.send_due_summaries()
-            if full:
-                await self.watch_rate_history()  # po pushach: pierwsze dociąganie trwa ok. 2 min
-            assert morning is not None
-            wait = morning.timestamp() - self.now().timestamp()
-            if self.summary_retry or self.awaiting_rate():
-                wait = min(wait, RATE_RETRY)
+            try:
+                now = self.now()
+                full = morning is None or now >= morning
+                if full:
+                    morning = summary.next_send(now)
+                    retries = list(SOURCE_RETRIES)
+                    await self.watch_promo()
+                    await self.watch_promo_velo()
+                else:
+                    await self.retry_sources()
+                await self.watch_wibor()
+                if full:
+                    await self.watch_invest()
+                    await self.watch_invest_why()
+                await self.send_due_summaries()
+                if full:
+                    await self.watch_rate_history()  # po pushach: za pierwszym razem ok. 2 min
+                assert morning is not None
+                wait = morning.timestamp() - self.now().timestamp()
+                if self.summary_retry or self.awaiting_rate():
+                    wait = min(wait, RATE_RETRY)
+                if retries and self.sources_failed():
+                    wait = min(wait, retries.pop(0))
+            except Exception:  # pętla podsumowań nie może umrzeć
+                log.exception("Błąd pętli podsumowań")
+                wait = LOOP_PAUSE
             await asyncio.sleep(max(wait, 1))
+
+    def _read_failed(self, *keys: str) -> bool:
+        return any((db.kv_get(self.conn, key) or {}).get("error") for key in keys)
+
+    def _retryable(self) -> list[tuple[tuple[str, ...], Callable[[], Awaitable[None]]]]:
+        """Stan w `kv` → strażnik, który go odświeża (notowania czyta każdy obieg)."""
+        return [
+            ((promo_watch.KEY,), self.watch_promo),
+            ((promo_watch_velo.KEY,), self.watch_promo_velo),
+            ((invest_sources.KEY, invest_blogs.KEY), self.watch_invest),
+            (tuple(f"rate_history_{i.lower()}" for i in wibor.SOURCES), self.watch_rate_history),
+        ]
+
+    def sources_failed(self) -> bool:
+        quotes = tuple(source.key for source in wibor.SOURCES.values())
+        return self._read_failed(*quotes, *(k for keys, _ in self._retryable() for k in keys))
+
+    async def retry_sources(self) -> None:
+        for keys, watch in self._retryable():
+            if self._read_failed(*keys):
+                await watch()
 
     async def refresh_calendar(self) -> None:
         """Remote Calendar w HA pobiera ICS raz na dobę — po synchronizacji wcześniej."""
@@ -699,15 +737,19 @@ class Service:
 
     async def daily_tick(self) -> None:
         """Encje Flex zależą od dnia: odświeżenie tuż po północy (i migawka majątku netto)."""
-        await self.record_networth()
+        first = True
         while True:
-            now = self.now()  # timestamp(): różnica w czasie rzeczywistym także przy zmianie czasu
-            await asyncio.sleep(max(next_midnight(now).timestamp() - now.timestamp(), 1))
-            await self.record_networth()
             try:
-                await self.refresh()
+                if not first:  # pierwsza migawka od razu po starcie
+                    now = self.now()  # timestamp(): czas rzeczywisty także przy zmianie czasu
+                    await asyncio.sleep(max(next_midnight(now).timestamp() - now.timestamp(), 1))
+                await self.record_networth()
+                if not first:
+                    await self.refresh()
             except Exception:
                 log.exception("Błąd odświeżania encji o północy")
+                await asyncio.sleep(LOOP_PAUSE)
+            first = False
 
     async def refresh(self) -> None:
         """Encje MQTT + powiadomienia z bieżącego stanu bazy."""

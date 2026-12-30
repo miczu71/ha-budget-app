@@ -27,6 +27,38 @@ from budget.web.app import create_app
 log = logging.getLogger("budget")
 
 PORT = 8099
+MQTT_WAIT = (10, 30, 60, 300, 3600)  # s — po restarcie hosta broker bywa gotowy po add-onie
+
+
+async def run_mqtt(ha: HAClient, service: Service) -> None:
+    """Czeka na usługę MQTT z Supervisora, potem trzyma połączenie."""
+    attempt = 0
+    while (mqtt := await ha.mqtt_service()) is None:
+        if not ha.available:  # tryb deweloperski: brokera nie będzie
+            break
+        if not attempt:
+            log.warning("Brak brokera MQTT — encje w HA poczekają, ponawiam")
+        await asyncio.sleep(MQTT_WAIT[min(attempt, len(MQTT_WAIT) - 1)])
+        attempt += 1
+    if mqtt is None:
+        return
+    service.publisher = ha_publisher.Publisher(
+        host=str(mqtt["host"]),
+        port=int(mqtt.get("port") or 1883),
+        username=mqtt.get("username"),
+        password=mqtt.get("password"),
+        on_sync_now=service.sync_from_button,
+    )
+    try:
+        await service.refresh()  # encje czekają w publisherze na połączenie
+    except Exception:
+        log.exception("Błąd pierwszego odświeżenia encji")
+    await service.publisher.run()
+
+
+def report_task(task: asyncio.Task[None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        log.error("Zadanie w tle %s padło", task.get_name(), exc_info=exc)
 
 
 def _timezone() -> ZoneInfo:
@@ -50,20 +82,6 @@ async def serve(settings: Settings) -> None:
     service.link_lidl()  # paragony Lidl od razu po aktualizacji, nie dopiero po synchronizacji
     service.load_invoices()
 
-    tasks: list[asyncio.Task[None]] = []
-    mqtt = await ha.mqtt_service()
-    if mqtt:
-        service.publisher = ha_publisher.Publisher(
-            host=str(mqtt["host"]),
-            port=int(mqtt.get("port") or 1883),
-            username=mqtt.get("username"),
-            password=mqtt.get("password"),
-            on_sync_now=service.sync_from_button,
-        )
-        tasks.append(asyncio.create_task(service.publisher.run()))
-    else:
-        log.warning("Brak brokera MQTT — encje w HA nie będą publikowane")
-
     server = uvicorn.Server(
         uvicorn.Config(
             create_app(service, dev=settings.dev),
@@ -74,12 +92,16 @@ async def serve(settings: Settings) -> None:
             access_log=False,
         )
     )
-    tasks += [
-        asyncio.create_task(service.scheduler()),
-        asyncio.create_task(service.session_watch()),
-        asyncio.create_task(service.daily_tick()),
-        asyncio.create_task(service.summaries()),
-    ]
+    jobs = {
+        "mqtt": run_mqtt(ha, service),
+        "synchronizacja": service.scheduler(),
+        "zgoda": service.session_watch(),
+        "północ": service.daily_tick(),
+        "podsumowania": service.summaries(),
+    }
+    tasks = [asyncio.create_task(job, name=name) for name, job in jobs.items()]
+    for task in tasks:
+        task.add_done_callback(report_task)
     log.info("Budżet Domowy %s — panel na porcie %d", __version__, server.config.port)
     try:
         await server.serve()
@@ -89,7 +111,7 @@ async def serve(settings: Settings) -> None:
         for task in tasks:
             task.cancel()
         for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(Exception, asyncio.CancelledError):  # błąd już w logu
                 await task
         await ha.aclose()
         conn.close()

@@ -338,3 +338,14 @@ async def test_accounts_show_bank_and_kind_is_editable(
     await client.post(f"/accounts/{account_id}", data={"display_name": "y"})  # bez pola: bez zmian
     kind = service.conn.execute("SELECT kind FROM account WHERE id = ?", (account_id,)).fetchone()
     assert kind[0] == "savings"
+
+
+@respx.mock
+async def test_bank_renewal_without_network_shows_message(
+    client: httpx.AsyncClient, service: Service, private_pem: bytes
+) -> None:
+    _write_key(service, private_pem)
+    respx.route(url__startswith=BASE).mock(side_effect=httpx.ConnectError(""))
+    r = await client.post("/bank/auth", data={"aspsp": "Mock ASPSP"})
+    assert r.status_code == 303
+    assert "nieosiągalny (ConnectError)" in (await client.get("/bank")).text

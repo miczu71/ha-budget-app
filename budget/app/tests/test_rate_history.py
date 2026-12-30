@@ -238,7 +238,7 @@ async def test_loop_reads_history_after_summaries(
 ) -> None:
     done: list[str] = []
 
-    class Stop(Exception):
+    class Stop(BaseException):  # zwykły błąd pętla przeżywa
         pass
 
     def step(name: str) -> object:
