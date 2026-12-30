@@ -129,6 +129,18 @@ class Offer:
     status: str = "confirmed"
     source: str = "manual"
     url: str | None = None
+    fetched: date | None = None  # dzień ostatniego odczytu stawki
+
+
+WEB_SOURCES = ("bonds", "ranking")  # czytane codziennie; reszta nie ma czego odświeżać
+STALE_DAYS = 7
+
+
+def is_stale(offer: Offer, today: date) -> bool:
+    """Stawka ze strony, której od ponad `STALE_DAYS` dni nie udało się odczytać."""
+    if offer.source not in WEB_SOURCES or offer.fetched is None:
+        return False
+    return (today - offer.fetched).days > STALE_DAYS
 
 
 @dataclass(frozen=True)
@@ -283,7 +295,11 @@ def options(
     ]
     clients = [b.name for b in all_banks(conn)]
     for offer in all_offers(conn):
-        if offer.status == "confirmed" and not is_hidden(offer, clients):
+        if (
+            offer.status == "confirmed"
+            and not is_hidden(offer, clients)
+            and not is_stale(offer, today)
+        ):
             out += offer_options(offer, amount, years, s)
     out += [etf_option(amount, years, s), etf_option(amount, years, s, ike=True)]
     out += [o for lo in loan.all_loans(conn) if (o := overpay_option(lo, amount, years, today))]
@@ -526,6 +542,7 @@ def better_offers(conn: sqlite3.Connection, today: date, s: Settings) -> list[Be
         if o.kind in ("deposit", "account")
         and o.status == "confirmed"
         and not is_hidden(o, clients)
+        and not is_stale(o, today)
     ]
     out = []
     for holder, amount, current in _holders(conn, today):
@@ -749,6 +766,7 @@ def _offer(r: sqlite3.Row) -> Offer:
         r["status"],
         r["source"],
         r["url"],
+        date.fromisoformat(r["fetched_at"][:10]) if r["fetched_at"] else None,
     )
 
 

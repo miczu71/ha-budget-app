@@ -81,6 +81,7 @@ def router(panel: Panel) -> APIRouter:
             edition_banks=promo_track.known_banks(conn),
             banks=banks,
             hidden={o.id for o in offers if invest.is_hidden(o, clients)},
+            stale={o.id for o in offers if invest.is_stale(o, today)},
             sources_checked=invest_sources.checked(conn),
             sources_error=invest_sources.error(conn),
             blogs_error=invest_blogs.error(conn),

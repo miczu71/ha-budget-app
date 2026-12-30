@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -18,31 +18,38 @@ __all__ = ["conn"]
 
 D = Decimal
 NOW = datetime(2026, 10, 19, 7, 0)
-EDO = "/oferta-obligacji/obligacje-10-letnie-edo/edo1036/"
-COI = "/oferta-obligacji/obligacje-4-letnie-coi/coi1030/"
+EDO = "/oferta/obligacje-10-letnie-edo"
+COI = "/oferta/obligacje-4-letnie-coi"
 
 
-def card(path: str, rate: str, symbol: str) -> str:
+def card(path: str, rate: str, symbol: str, series: str = "") -> str:
+    """Kafel z tabeli porównawczej (uproszczona kopia układu od końca 2026 r.)."""
+    series_html = f" <b>Seria: {series}</b><br/>" if series else ""
     return (
-        f'<div class="product-card"><a href="{path}" class="product-card__link">'
-        f'<span class="product-card__promo-value"><span class="c">\n  {rate}<sub>%</sub>\n'
-        f'</span></span><h3 class="product-card__title">Obligacje {symbol}</h3>'
-        f"<p>Obligacje<br><strong>(symbol: {symbol})</strong></p></a></div>"
+        '<div class="MuiBox-root tss-x-container" data-cy="BondsCompareTableCard">'
+        f'<span class="tss-a-PKOBPBondsCompareTableCard-value">{rate}%</span>'
+        f'<span class="tss-b-PKOBPBondsCompareTableCard-name">Obligacje {symbol}</span>'
+        f'<span class="tss-c-PKOBPBondsCompareTableCard-description">Opis.{series_html}</span>'
+        f'<span class="tss-d">(symbol: <!-- -->{symbol}<!-- -->)</span>'
+        '<a data-cy="Button-BondsCompareTableCard--link" '
+        f'href="https://www.obligacjeskarbowe.pl{path}"><span>Szczegóły</span></a></div>'
     )
 
 
 BONDS = "".join(
     [
-        card(EDO, "5,35", "EDO"),
-        card(COI, "4,75", "COI"),
-        card("/oferta-obligacji/obligacje-3-letnie-tos/tos1029/", "4,40", "TOS"),
-        card("/oferta-obligacji/obligacje-2-letnie-dor/dor1028/", "4,15", "DOR"),
-        card("/oferta-obligacji/obligacje-roczne-ror/ror1027/", "4,00", "ROR"),
-        card("/oferta-obligacji/obligacje-12-letnie-rod/rod1038/", "5,60", "ROD"),  # poza ofertą
+        card(EDO, "5,35", "EDO", "EDO1036"),
+        card(COI, "4,75", "COI", "COI1030"),
+        card("/oferta/obligacje-3-letnie-tos", "4,40", "TOS", "TOS1029"),
+        card("/oferta/obligacje-2-letnie-dor", "4,15", "DOR", "DOR1028"),
+        card("/oferta/obligacje-1-roczne-ror", "4,00", "ROR"),  # bez serii na kaflu
+        card("/oferta/obligacje-12-letnie-rod", "5,60", "ROD", "ROD1038"),  # poza ofertą
     ]
 )
-EDO_PAGE = "Oprocentowanie: 5,35% w pierwszym rocznym okresie, potem: marża 2,00% + inflacja"
-COI_PAGE = "Oprocentowanie: 4,75%, w skali roku, potem marża 1,50% + inflacja"
+# na stronie serii jest też marża kredytu z reklamy — nie może wygrać z marżą obligacji
+AD = "Przykład kredytu: POLSTR 1M oraz marża 2,03 p.p. i marża 1,91%; "
+EDO_PAGE = AD + "w kolejnych rocznych okresach odsetkowych: marża 2,00% + inflacja"
+COI_PAGE = AD + "w kolejnych rocznych okresach odsetkowych: marża 1,50%&nbsp;+ inflacja"
 
 
 def entry(name: str, href: str, rate: str, *, period: str | None = None, cond: str = "") -> str:
@@ -110,8 +117,8 @@ ACCOUNTS = "".join(
 def test_parse_bonds_reads_rates_and_series_links() -> None:
     got = src.parse_bonds(BONDS)
     assert set(got) == {"edo", "coi", "tos", "dor", "ror"}  # ROD (rodzinne) poza ofertą
-    assert got["edo"] == (D("5.35"), EDO)
-    assert got["ror"][0] == D("4.00")
+    assert got["edo"] == (D("5.35"), EDO, "EDO1036")
+    assert got["ror"] == (D("4.00"), "/oferta/obligacje-1-roczne-ror", "")
 
 
 def test_parse_bonds_rejects_changed_layout() -> None:
@@ -214,6 +221,8 @@ async def test_refresh_stores_bonds_with_margin_and_ranking(conn: sqlite3.Connec
     edo = by["edo", "Skarb Państwa"]
     assert (edo.rate, edo.margin, edo.status) == (D("5.35"), D("2.00"), "confirmed")
     assert edo.source == "bonds" and edo.url == src.BONDS_ROOT + EDO
+    assert edo.conditions == "Seria EDO1036"
+    assert by["ror", "Skarb Państwa"].conditions == ""
     assert by["coi", "Skarb Państwa"].margin == D("1.50")
     assert by["tos", "Skarb Państwa"].margin is None
     assert by["deposit", "VeloBank"].source == "ranking" and by["deposit", "VeloBank"].new_only
@@ -284,6 +293,18 @@ async def test_new_client_offers_hidden_for_existing_clients(conn: sqlite3.Conne
     (bank,) = invest.all_banks(conn)
     invest.delete_bank(conn, bank.id)
     assert "Lokata VeloBank" in labels(conn)
+
+
+async def test_stale_web_rates_are_marked_and_not_recommended(conn: sqlite3.Connection) -> None:
+    invest.save_offer(conn, "deposit", "Bank Ręczny", "4", None, None, "12", "", False)
+    await src.refresh(conn, NOW, feed(PAGES))
+    conn.execute("UPDATE invest_offer SET fetched_at = '2026-10-11T05:00:00+00:00'")
+    today = NOW.date()  # 8 dni po odczycie
+    assert labels(conn) & {"Obligacje EDO", "Lokata Bank Pekao"} == set()
+    assert "Lokata Bank Ręczny" in labels(conn)  # ręczna oferta nie ma daty odczytu do pilnowania
+    stale = {o.source for o in offers(conn) if invest.is_stale(o, today)}
+    assert stale == {"bonds", "ranking"}
+    assert not any(invest.is_stale(o, date(2026, 10, 18)) for o in offers(conn))  # 7 dni
 
 
 def test_save_bank_rejects_blank_and_duplicate(conn: sqlite3.Connection) -> None:

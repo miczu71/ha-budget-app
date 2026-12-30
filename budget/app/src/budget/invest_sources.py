@@ -1,7 +1,7 @@
 """Oferty z sieci dla agenta inwestycyjnego (M22 E2).
 
 Raz dziennie czyta oprocentowanie obligacji skarbowych (obligacjeskarbowe.pl, stawka 1. roku ze
-strony ofert, marża EDO/COI ze strony serii) oraz ranking lokat i kont oszczędnościowych
+strony ofert, marża EDO/COI ze strony obligacji) oraz ranking lokat i kont oszczędnościowych
 (bankier.pl/smart) i zapisuje je w `invest_offer`. Bez LLM, bez nowych zależności.
 
 Ranking nie ma pola „bank” — bank rozpoznaje `guess_bank` słownikiem po nazwie produktu i slugu
@@ -31,7 +31,7 @@ from budget.storage import db
 log = logging.getLogger(__name__)
 
 BONDS_ROOT = "https://www.obligacjeskarbowe.pl"
-BONDS_URL = BONDS_ROOT + "/oferta-obligacji/"
+BONDS_URL = BONDS_ROOT + "/oferta"
 RANKING_ROOT = "https://www.bankier.pl"
 DEPOSITS_URL = RANKING_ROOT + "/smart/lokaty"
 ACCOUNTS_URL = RANKING_ROOT + "/smart/konta-oszczednosciowe"
@@ -66,10 +66,13 @@ class Found:
 
 # --- parsowanie: obligacje -------------------------------------------------------------------
 
-_CARD_PATH = re.compile(r'href="(/oferta-obligacji/[^"]+)"')
-_CARD_RATE = re.compile(r"(\d+,\d+)\s*<sub>")
-_CARD_SYMBOL = re.compile(r"\(symbol:\s*([A-Z]+)\)")
-_MARGIN = re.compile(r"mar[żz]a\s+(\d+,\d+)\s*%")
+_CARD = 'data-cy="BondsCompareTableCard"'
+_CARD_PATH = re.compile(r'href="(?:https://www\.obligacjeskarbowe\.pl)?(/oferta/[^"]+)"')
+_CARD_RATE = re.compile(r'-value">\s*(\d+,\d+)\s*%')
+_CARD_SYMBOL = re.compile(r"\(symbol:\s*(?:<!-- -->)?([A-Z]+)")
+_CARD_SERIES = re.compile(r"Seria:\s*([A-Z]+\d+)")
+# „+ inflacja” odróżnia marżę obligacji od marży kredytu z reklamy na tej samej stronie
+_MARGIN = re.compile(r"mar[żz]a\s+(\d+,\d+)\s*%\s*\+\s*inflacj")
 
 
 def _dec(text: str) -> Decimal:
@@ -79,24 +82,26 @@ def _dec(text: str) -> Decimal:
         raise SourceError(f"Nieczytelna liczba: {text!r}") from exc
 
 
-def parse_bonds(page: str) -> dict[str, tuple[Decimal, str]]:
-    """Rodzaj obligacji → (stawka 1. roku, ścieżka strony serii). Tylko rodzaje z `invest.BONDS`."""
-    out: dict[str, tuple[Decimal, str]] = {}
-    for chunk in page.split('class="product-card"')[1:]:
+def parse_bonds(page: str) -> dict[str, tuple[Decimal, str, str]]:
+    """Rodzaj obligacji → (stawka 1. roku, ścieżka strony obligacji, seria albo ""). Tylko rodzaje
+    z `invest.BONDS`."""
+    out: dict[str, tuple[Decimal, str, str]] = {}
+    for chunk in page.split(_CARD)[1:]:
         path, rate, symbol = (
             _CARD_PATH.search(chunk),
             _CARD_RATE.search(chunk),
             _CARD_SYMBOL.search(chunk),
         )
         if path and rate and symbol and (kind := symbol.group(1).lower()) in invest.BONDS:
-            out[kind] = (_dec(rate.group(1)), path.group(1))
+            series = _CARD_SERIES.search(chunk)
+            out[kind] = (_dec(rate.group(1)), path.group(1), series.group(1) if series else "")
     if missing := sorted(set(invest.BONDS) - set(out)):
         raise SourceError(f"Na stronie ofert brak obligacji: {', '.join(missing)}")
     return out
 
 
 def parse_margin(page: str) -> Decimal:
-    """Marża ponad inflację (p.p.) ze strony serii obligacji indeksowanych."""
+    """Marża ponad inflację (p.p.) ze strony obligacji indeksowanych."""
     m = _MARGIN.search(htmllib.unescape(page))
     if m is None:
         raise SourceError("Nie znaleziono marży na stronie serii")
@@ -268,12 +273,11 @@ async def _bonds(conn: sqlite3.Connection, get: Get) -> None:
     quotes = parse_bonds(await get(BONDS_URL))
     margins = {
         kind: parse_margin(await get(BONDS_ROOT + path))
-        for kind, (_, path) in quotes.items()
+        for kind, (_, path, _) in quotes.items()
         if kind in invest.INDEXED
     }
     keep: set[int] = set()
-    for kind, (rate, path) in quotes.items():
-        series = path.strip("/").rsplit("/", 1)[-1].upper()
+    for kind, (rate, path, series) in quotes.items():
         margin = margins.get(kind)
         keep.add(
             _upsert(
@@ -285,7 +289,7 @@ async def _bonds(conn: sqlite3.Connection, get: Get) -> None:
                     "bank": BOND_ISSUER,
                     "rate": str(rate),
                     "margin": None if margin is None else str(margin),
-                    "conditions": f"Seria {series}",
+                    "conditions": f"Seria {series}" if series else "",
                     "source": "bonds",
                     "status": "confirmed",
                     "url": BONDS_ROOT + path,
