@@ -21,6 +21,7 @@ sprzed cyklu), bo cała taka różnica jest traktowana jak autoryzacja.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -279,6 +280,21 @@ def debt_from(itbd: Decimal, itav: Decimal | None, limit: Decimal | None) -> Dec
     if itav is not None and limit is not None and itav > limit:
         return limit - itav
     return money.ZERO
+
+
+def current_debt(
+    conn: sqlite3.Connection, snaps: Mapping[str, sqlite3.Row], today: date
+) -> Decimal | None:
+    """Zadłużenie karty z ostatnich migawek konta (`ledger.latest_balances`), nadpłata ujemna;
+    None bez ITBD. Nadpłata bez wpływów na karcie = zaniżony limit, nie zwrot → 0."""
+    if "ITBD" not in snaps:
+        return None
+    itav = Decimal(snaps["ITAV"]["amount"]) if "ITAV" in snaps else None
+    limit = get_limit(conn)
+    debt = debt_from(Decimal(snaps["ITBD"]["amount"]), itav, limit)
+    if debt < 0 and suspect_limit(conn, today, itav, limit):
+        return money.ZERO
+    return debt
 
 
 @dataclass(frozen=True)

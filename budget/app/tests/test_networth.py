@@ -328,9 +328,17 @@ def test_overpaid_card_is_an_asset(conn: sqlite3.Connection) -> None:
     card_mod.set_limit(conn, "5000")
     balance(conn, 2, "ITBD", "0.00")
     balance(conn, 2, "ITAV", "5120.00")
+    add(conn, "120.00", "card_refund", account=2, day="2026-10-19")  # zwrot tłumaczy nadpłatę
     nw = networth.compute(conn, DAY)
     assert not by_group(nw, networth.CARD)
     (over,) = by_group(nw, networth.CARD_OVERPAID)
     assert over.amount == Decimal(120) and not over.liability
     assert (nw.assets, nw.liabilities) == (Decimal(120), Decimal(0))
     assert networth.CARD_OVERPAID in ASSET_GROUPS
+
+
+def test_overpayment_without_inflows_means_limit_too_low(conn: sqlite3.Connection) -> None:
+    card_mod.set_limit(conn, "100")
+    balance(conn, 2, "ITBD", "0.00")
+    balance(conn, 2, "ITAV", "5120.00")
+    assert not networth.compute(conn, DAY).components

@@ -238,17 +238,10 @@ def read_balances(conn: sqlite3.Connection) -> Balances | None:
     card_debt = ZERO
     if accounts["card"]:
         snaps = ledger.latest_balances(conn, accounts["card"]["id"])
-        debt = snaps.get("ITBD")
+        debt = card.current_debt(conn, snaps, date.today())
         if debt is not None:
-            available = snaps.get("ITAV")
-            itav = Decimal(available["amount"]) if available else None
-            limit = card.get_limit(conn)
-            card_debt = card.debt_from(Decimal(debt["amount"]), itav, limit)
-            if card_debt < ZERO and card.suspect_limit(conn, date.today(), itav, limit):
-                card_debt = ZERO  # nadpłata bez wpływów = zaniżony limit, nie zwrot
-            fetched.append(debt["fetched_at"])
-            if available:
-                fetched.append(available["fetched_at"])
+            card_debt = debt
+            fetched += [snaps[k]["fetched_at"] for k in ("ITBD", "ITAV") if k in snaps]
     eur = None
     if accounts["fx"]:
         row = ledger.latest_balances(conn, accounts["fx"]["id"])

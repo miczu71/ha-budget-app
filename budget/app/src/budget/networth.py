@@ -82,9 +82,10 @@ class NetWorth:
     @property
     def ltv(self) -> Decimal | None:
         """Kredyty do aktywów (0–1+); None bez aktywów albo bez kredytu."""
-        if self.loans <= 0 or self.assets <= 0:
+        loans = self.loans
+        if loans <= 0 or self.assets <= 0:
             return None
-        return (self.loans / self.assets).quantize(Decimal("0.0001"))
+        return (loans / self.assets).quantize(Decimal("0.0001"))
 
     @property
     def stale(self) -> list[Component]:
@@ -122,19 +123,6 @@ def _card_started(conn: sqlite3.Connection, account_id: int, day: date) -> bool:
     )
 
 
-def _card_debt(conn: sqlite3.Connection, account_id: int) -> Decimal:
-    """Zadłużenie karty z ostatnich migawek; nadpłata ujemna (`card.debt_from`), bez ITBD 0."""
-    snaps = ledger.latest_balances(conn, account_id)
-    if "ITBD" not in snaps:
-        return ZERO
-    itav = snaps.get("ITAV")
-    return card.debt_from(
-        Decimal(snaps["ITBD"]["amount"]),
-        Decimal(itav["amount"]) if itav else None,
-        card.get_limit(conn),
-    )
-
-
 def _accounts(conn: sqlite3.Connection, day: date, past: bool) -> list[Component]:
     rates = fx.Rates(conn)
     out: list[Component] = []
@@ -152,7 +140,8 @@ def _accounts(conn: sqlite3.Connection, day: date, past: bool) -> list[Component
             continue
         name = r["display_name"] or r["product"] or f"Konto {r['id']}"
         if r["kind"] == "card":
-            amount = _card_debt(conn, r["id"])
+            snaps = ledger.latest_balances(conn, r["id"])
+            amount = card.current_debt(conn, snaps, date.today() if past else day) or ZERO
             if past:  # dług = dzisiejszy + wydatki po dniu (kwoty ujemne); przed kartą 0
                 started = _card_started(conn, r["id"], day)
                 amount = max(amount + _after(conn, r["id"], day), ZERO) if started else ZERO
