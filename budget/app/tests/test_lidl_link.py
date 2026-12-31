@@ -359,3 +359,69 @@ def test_chains_maps_receipt_ids_to_chain(tmp_path: Path) -> None:
     assert lidl_link.chains(path, {"l", "b", "x"}) == {"l": "lidl", "b": "biedronka"}
     assert lidl_link.chains(tmp_path / "brak.json", {"l"}) == {}
     assert lidl_link.chains(path, set()) == {}
+
+
+def test_identical_receipts_and_payments_pair_in_order(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    txns = [add(conn, "-0.34", "card", "LIDL SKLEP X POL", day="2026-09-03") for _ in range(3)]
+    receipts = lidl_link.load(
+        _file(tmp_path, *(_r(rid, "2026-09-03", 0.34) for rid in ("c", "a", "b")))
+    )
+    result = lidl_link.match(conn, receipts)
+    assert (result.linked, result.ambiguous) == (3, 0)
+    assert lidl_link.links(conn) == dict(zip(txns, ("a", "b", "c"), strict=True))
+
+
+@pytest.mark.parametrize(
+    ("payments", "parts"),
+    [
+        (3, [{"food": 2.0}, {"food": 2.0}]),  # więcej płatności niż paragonów
+        (2, [{"food": 2.0}, {"food": 2.0}, {"food": 2.0}]),  # odwrotnie
+        (2, [{"food": 2.0}, {"drugstore": 2.0}]),  # różny podział: kolejność ma znaczenie
+    ],
+)
+def test_unequal_twins_stay_manual(
+    conn: sqlite3.Connection, tmp_path: Path, payments: int, parts: list[dict[str, float]]
+) -> None:
+    for _ in range(payments):
+        add(conn, "-2.00", "card", "LIDL SKLEP X POL", day="2026-09-03")
+    receipts = lidl_link.load(
+        _file(tmp_path, *(_r(f"r{i}", "2026-09-03", 2.0, **p) for i, p in enumerate(parts)))
+    )
+    assert lidl_link.match(conn, receipts).linked == 0
+
+
+def _booked_only(conn: sqlite3.Connection, amount: str, day: str) -> int:
+    txn_id = add(conn, amount, "card", "LIDL SKLEP X POL", day=day)
+    conn.execute("UPDATE txn SET tx_date = NULL, booking_date = ? WHERE id = ?", (day, txn_id))
+    return txn_id
+
+
+def test_payment_without_purchase_date_links_four_days_after_receipt(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    late = _booked_only(conn, "-50.00", "2026-09-08")
+    add(conn, "-60.00", "card", "LIDL SKLEP X POL", day="2026-09-08")  # ma datę zakupu: ±3
+    _booked_only(conn, "-70.00", "2026-09-09")  # 5 dni
+    _booked_only(conn, "-80.00", "2026-08-31")  # 4 dni PRZED paragonem
+    path = _file(
+        tmp_path,
+        _r("a", "2026-09-04", 50.0),
+        _r("b", "2026-09-04", 60.0),
+        _r("c", "2026-09-04", 70.0),
+        _r("d", "2026-09-04", 80.0),
+    )
+    assert [r.id for r in lidl_link.receipts_for_txn(conn, path, late)] == ["a"]
+    assert lidl_link.match(conn, lidl_link.load(path)).linked == 1
+    assert lidl_link.links(conn) == {late: "a"}
+
+
+def test_four_day_candidate_never_competes_with_closer_one(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    near = add(conn, "-5.00", "card", "LIDL SKLEP X POL", day="2026-09-04")
+    _booked_only(conn, "-5.00", "2026-09-08")
+    receipts = lidl_link.load(_file(tmp_path, _r("a", "2026-09-04", 5.0)))
+    assert lidl_link.match(conn, receipts).linked == 1
+    assert lidl_link.links(conn) == {near: "a"}

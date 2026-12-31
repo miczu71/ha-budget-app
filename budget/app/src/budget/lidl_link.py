@@ -2,9 +2,10 @@
 
 Add-on Lidl zapisuje `/share/lidl/receipts.json`: paragony z kwotą zapłaconą podzieloną na kategorie
 produktów (`food`, `drugstore`, `kids`, `nonfood`; suma części = zapłacono). Paragon łączy się
-z wydatkiem z opisem „LIDL” o tej samej kwocie co do grosza i dacie ±3 dni, gdy po obu stronach jest
-dokładnie jeden kandydat; niejednoznaczne czekają na wybór w karcie transakcji (E5). Kategorie Lidla
-mapujemy na podkategorie (kv, edytowalne).
+z wydatkiem z opisem „LIDL” o tej samej kwocie co do grosza i dacie ±3 dni (bez daty zakupu także
+księgowanie 4 dni po paragonie), gdy po obu stronach jest dokładnie jeden kandydat albo identycznych
+paragonów jest tyle, co pasujących płatności; reszta czeka na wybór w karcie transakcji (E5).
+Kategorie Lidla mapujemy na podkategorie (kv, edytowalne).
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from budget.storage.db import kv_get, kv_set
 log = logging.getLogger(__name__)
 
 WINDOW = timedelta(days=3)
+# bez daty zakupu mamy tylko datę księgowania: piątkowy zakup bywa zaksięgowany we wtorek
+LATE_BOOKING = timedelta(days=4)
 # panel add-onu Lidl w HA; `/paragony/<id>` otwiera paragon (Lidl ≥ 0.19.1)
 LIDL_PANEL = "/app/f0987e0f_lidl"
 MAP_KEY = "lidl_category_map"
@@ -164,6 +167,10 @@ def _near(receipt: Receipt, day: str) -> bool:
     return abs(date.fromisoformat(day) - receipt.day) <= WINDOW
 
 
+def _late(receipt: Receipt, day: str, booked_only: int) -> bool:
+    return bool(booked_only) and date.fromisoformat(day) - receipt.day == LATE_BOOKING
+
+
 FOREIGN_TOLERANCE = Decimal("0.05")
 
 
@@ -175,48 +182,76 @@ def _amount_ok(receipt: Receipt, bank_amount: Decimal) -> bool:
 
 
 def match(conn: sqlite3.Connection, receipts: list[Receipt]) -> MatchResult:
-    """Łączy pary jednoznaczne po obu stronach; paragon i transakcja najwyżej raz."""
+    """Łączy pary jednoznaczne po obu stronach (także grupy bliźniaków); każde najwyżej raz."""
     pending = _free(conn, receipts)
     found: dict[str, list[int]] = {r.id: [] for r in pending}
+    late: dict[str, list[int]] = {}
     if pending:
         lo = min(r.day for r in pending) - WINDOW
-        hi = max(r.day for r in pending) + WINDOW
+        hi = max(r.day for r in pending) + LATE_BOOKING
         rejected = _rejected(conn)
         for chain in {r.chain for r in pending}:  # paragon sieci X tylko do wydatku sieci X
-            candidates: list[tuple[int, Decimal, str]] = []
-            by_amount: dict[Decimal, list[tuple[int, str]]] = {}
-            for t, amount, day in conn.execute(
-                f"SELECT id, amount, coalesce(tx_date, booking_date) "
+            candidates: list[tuple[int, Decimal, str, int]] = []
+            by_amount: dict[Decimal, list[tuple[int, str, int]]] = {}
+            for t, amount, day, booked_only in conn.execute(
+                f"SELECT id, amount, coalesce(tx_date, booking_date), tx_date IS NULL "
                 f"FROM txn WHERE {ledger.expense_where(CHAIN_PATTERNS[chain])} "
                 "AND coalesce(tx_date, booking_date) BETWEEN ? AND ? "
                 "AND id NOT IN (SELECT txn_id FROM txn_lidl) ORDER BY 3, id",
                 (lo.isoformat(), hi.isoformat()),
             ):
-                candidates.append((int(t), -Decimal(amount), day))
-                by_amount.setdefault(-Decimal(amount), []).append((int(t), day))
+                candidates.append((int(t), -Decimal(amount), day, booked_only))
+                by_amount.setdefault(-Decimal(amount), []).append((int(t), day, booked_only))
             for r in (p for p in pending if p.chain == chain):
                 if r.country == "PL":  # co do grosza: indeks po kwocie zamiast skanu
                     same = by_amount.get(r.paid, [])
                 else:
-                    same = [(t, day) for t, amount, day in candidates if _amount_ok(r, amount)]
-                found[r.id] = [t for t, day in same if _near(r, day) and (t, r.id) not in rejected]
-    claims = Counter(t for tids in found.values() for t in tids)
-    pairs = []
-    for r in pending:
-        tids = found[r.id]
-        if len(tids) == 1 and claims[tids[0]] == 1:
-            pairs.append((tids[0], r))
+                    same = [(t, d, b) for t, amount, d, b in candidates if _amount_ok(r, amount)]
+                same = [c for c in same if (c[0], r.id) not in rejected]
+                found[r.id] = [t for t, day, _ in same if _near(r, day)]
+                late[r.id] = [t for t, day, booked_only in same if _late(r, day, booked_only)]
+    # 4. dzień tylko dla paragonów bez bliższego kandydata i płatności, których nikt bliżej nie chce
+    close = {t for tids in found.values() for t in tids}
+    for rid, tids in late.items():
+        if not found[rid]:
+            found[rid] = [t for t in tids if t not in close]
+    pairs = _pairs(pending, found)
     cmap = category_map(conn) if pairs else {}
     moved = sum((_link(conn, tid, r, "auto", cmap) for tid, r in pairs), Decimal(0))
     unmatched = sum(1 for tids in found.values() if not tids)
     return MatchResult(len(pairs), len(found) - len(pairs) - unmatched, unmatched, moved)
 
 
+def _pairs(pending: list[Receipt], found: dict[str, list[int]]) -> list[tuple[int, Receipt]]:
+    """Pary do połączenia. Identycznych paragonów tyle, ile ich wspólnych płatności → po kolei
+    (bez różnicy, który trafi do której); inaczej tylko jednoznaczne po obu stronach."""
+    claims = Counter(t for tids in found.values() for t in tids)
+    twins: dict[tuple[object, ...], list[Receipt]] = {}
+    for r in sorted(pending, key=lambda r: r.id):
+        key = (r.chain, r.country, r.day, r.paid, tuple(sorted(r.parts.items())))
+        twins.setdefault(key, []).append(r)
+    pairs: list[tuple[int, Receipt]] = []
+    for group in twins.values():
+        tids = found[group[0].id]
+        if (
+            len(tids) == len(group)
+            and all(found[r.id] == tids for r in group)
+            and all(claims[t] == len(group) for t in tids)
+        ):
+            pairs.extend(zip(tids, group, strict=True))
+            continue
+        for r in group:
+            if len(found[r.id]) == 1 and claims[found[r.id][0]] == 1:
+                pairs.append((found[r.id][0], r))
+    return pairs
+
+
 def _txn_chain(conn: sqlite3.Connection, txn_id: int) -> tuple[str, sqlite3.Row] | None:
-    """Sieć niepołączonej transakcji (pierwsza pasująca) i jej (kwota, dzień); `None` = nie sieć."""
+    """Sieć niepołączonej transakcji (pierwsza pasująca) i jej (kwota, dzień, czy bez daty zakupu);
+    `None` = nie sieć."""
     for chain in CHAIN_PATTERNS:
         row = conn.execute(
-            f"SELECT amount, coalesce(tx_date, booking_date) "
+            f"SELECT amount, coalesce(tx_date, booking_date), tx_date IS NULL "
             f"FROM txn WHERE id = ? AND {ledger.expense_where(CHAIN_PATTERNS[chain])} "
             "AND id NOT IN (SELECT txn_id FROM txn_lidl)",
             (txn_id,),
@@ -239,7 +274,7 @@ def receipts_for_txn(conn: sqlite3.Connection, path: Path, txn_id: int) -> list[
         for r in _free(conn, load(path))
         if r.chain == chain
         and _amount_ok(r, -Decimal(row[0]))
-        and _near(r, row[1])
+        and (_near(r, row[1]) or _late(r, row[1], row[2]))
         and r.id not in rejected
     ]
 

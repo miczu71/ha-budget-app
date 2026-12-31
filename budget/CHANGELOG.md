@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.88.3
+
+- Paragony: gdy identycznych paragonów (sklep, dzień, kwota, podział na kategorie) jest tyle samo, co pasujących
+  płatności, łączą się same po kolei. Gdy liczby się różnią, wybierasz w karcie transakcji jak dotąd.
+- Paragony: płatność bez daty zakupu (bank podał tylko datę księgowania) łączy się także z paragonem sprzed 4 dni,
+  jeśli nie ma bliższego kandydata. Encje i usługi HA bez zmian.
+
 ## 0.88.2
 
 - Status: kafelek „Zgody bankowe” pokazuje wszystkie połączone banki z terminem i liczbą dni (wcześniej tylko
