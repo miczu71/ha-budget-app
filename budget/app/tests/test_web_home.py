@@ -227,6 +227,12 @@ def _balances(conn: sqlite3.Connection, account: str = "9136.98", debt: str = "3
         )
 
 
+def _mid_month(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    """W ostatnim dniu miesiąca horyzont prognozy kończy się dziś i nie ma kwoty „dziennie”."""
+    now = datetime.now(service.tz).replace(day=10)
+    monkeypatch.setattr(service, "now", lambda: now)
+
+
 async def test_home_labels_multiple_accounts_in_plural(
     client: httpx.AsyncClient, service: Service
 ) -> None:
@@ -246,8 +252,9 @@ async def test_home_labels_multiple_accounts_in_plural(
 
 
 async def test_home_shows_forecast_with_card_debt_row(
-    client: httpx.AsyncClient, service: Service
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _mid_month(service, monkeypatch)
     _balances(service.conn)
     db.kv_set(service.conn, forecast.CARD_DEBT_KEY, True)
     page = (await client.get("/")).text
@@ -657,8 +664,9 @@ async def test_forecast_card_offers_payday_date_and_marks_manual(
 
 
 async def test_with_balances_hero_counts_to_payday_and_month_is_a_tile(
-    client: httpx.AsyncClient, service: Service
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _mid_month(service, monkeypatch)
     _balances(service.conn)
     await client.post("/budget/amount", data={"month": MONTH, "amount": "1000"})
     page = (await client.get("/")).text
