@@ -1,4 +1,4 @@
-"""Loga sieci przy paragonie: sieć (`lidl`/`biedronka`) → plik SVG w `web/static/stores/`.
+"""Loga sieci przy paragonie: klucz `CHAIN_PATTERNS` → plik SVG w `web/static/stores/`.
 
 Nieznana sieć nie dostaje logo. Pliki z faviconów oficjalnych stron — źródła w `SOURCES.md`.
 """

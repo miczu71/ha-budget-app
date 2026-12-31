@@ -7,7 +7,7 @@ import pytest
 from budget import __version__, store_logos
 from budget.web.common import store_logo
 
-CASES = {"lidl": "lidl", "biedronka": "biedronka"}
+CASES = {"lidl": "lidl", "biedronka": "biedronka", "kaufland": "kaufland"}
 
 
 @pytest.mark.parametrize(("chain", "slug"), CASES.items())

@@ -41,7 +41,11 @@ CATEGORIES = {
     "nonfood": ("Inne", "zakupy-inne"),
 }
 # sieć paragonu (pole `chain`) → wzorce w tekście wydatku (`fold`, jak `LIKE` w Transakcjach)
-CHAIN_PATTERNS = {"lidl": ("lidl",), "biedronka": ("biedronka", "jeronimo")}
+CHAIN_PATTERNS = {
+    "lidl": ("lidl",),
+    "biedronka": ("biedronka", "jeronimo"),
+    "kaufland": ("kaufland",),
+}
 
 
 @dataclass(frozen=True)
@@ -54,7 +58,7 @@ class Receipt:
     country: str = "PL"  # zagraniczny: `paid` w PLN po NBP, kwota z banku może się różnić
     currency: str = "PLN"  # waluta oryginału (chip wyboru w _txn_category.html)
     paid_orig: Decimal | None = None
-    chain: str = "lidl"  # sieć (`lidl`/`biedronka`); paragon łączy się tylko z wydatkiem tej sieci
+    chain: str = "lidl"  # klucz `CHAIN_PATTERNS`; łączy się tylko z wydatkiem tej sieci
 
 
 @dataclass(frozen=True)
@@ -147,7 +151,7 @@ def foreign_ids(path: Path, ids: set[str]) -> set[str]:
 
 
 def chains(path: Path, ids: set[str]) -> dict[str, str]:
-    """Spośród `ids` paragon → sieć (`lidl`/`biedronka`); paragony spoza pliku pomijamy."""
+    """Spośród `ids` paragon → sieć (klucz `CHAIN_PATTERNS`); paragony spoza pliku pomijamy."""
     meta = _meta(path) if ids else {}
     return {i: meta[i][1] for i in ids if i in meta}
 
@@ -263,7 +267,7 @@ def _txn_chain(conn: sqlite3.Connection, txn_id: int) -> tuple[str, sqlite3.Row]
 
 def receipts_for_txn(conn: sqlite3.Connection, path: Path, txn_id: int) -> list[Receipt]:
     """Wolne paragony pasujące do tej (niepołączonej) transakcji — wybór przy niejednoznacznych.
-    Plik czytamy tylko dla wydatku w sieci (Lidl albo Biedronka); paragony innej sieci odpadają."""
+    Plik czytamy tylko dla wydatku w znanej sieci; paragony innej sieci odpadają."""
     found = _txn_chain(conn, txn_id)
     if found is None:
         return []

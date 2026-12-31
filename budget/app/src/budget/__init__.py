@@ -1,3 +1,3 @@
 """Budżet Domowy — add-on Home Assistant."""
 
-__version__ = "0.88.3"
+__version__ = "0.89.0"

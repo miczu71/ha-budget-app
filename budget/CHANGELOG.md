@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.89.0
+
+- Paragony: Kaufland jako trzecia sieć — paragon z Zakupów łączy się z płatnością w Kauflandzie i ma logo przy
+  transakcji. Wymaga add-onu Zakupy 1.14.0. Encje i usługi HA bez zmian.
+
 ## 0.88.3
 
 - Paragony: gdy identycznych paragonów (sklep, dzień, kwota, podział na kategorie) jest tyle samo, co pasujących

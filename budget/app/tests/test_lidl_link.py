@@ -425,3 +425,16 @@ def test_four_day_candidate_never_competes_with_closer_one(
     receipts = lidl_link.load(_file(tmp_path, _r("a", "2026-09-04", 5.0)))
     assert lidl_link.match(conn, receipts).linked == 1
     assert lidl_link.links(conn) == {near: "a"}
+
+
+def test_kaufland_receipt_links_kaufland_expense_only(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    other = add(conn, "-15.40", "card", "BIEDRONKA 1 POL", day="2026-09-03")
+    t = add(conn, "-15.40", "card", "KAUFLAND PL 1060 POL", day="2026-09-03")
+    receipts = lidl_link.load(
+        _file(tmp_path, _chain("k1", "2026-09-02", 15.4, "kaufland", food=15.4))
+    )
+    assert lidl_link.match(conn, receipts).linked == 1
+    assert lidl_link.links(conn) == {t: "k1"}
+    assert other not in lidl_link.links(conn)
