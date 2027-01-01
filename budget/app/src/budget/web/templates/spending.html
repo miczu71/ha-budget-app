@@ -5,11 +5,19 @@
 {% set ym = m.month.strftime('%Y-%m') %}
 {% set period = "date_from=" ~ date_from ~ "&date_to=" ~ date_to %}
 {% block content %}
+{% if since_on %}
+<h1>Wydatki — {{ label }}</h1>
+<nav class="tabs" aria-label="zakres wydatków">
+  <a class="tap" href="{{ base }}/spending?month={{ ym }}">Miesiąc</a>
+  <a class="tap on" href="{{ base }}/spending?since_payday=1" aria-current="true">Od ostatniej wypłaty</a>
+</nav>
+{% else %}
 <div class="month-nav">
   <a class="month-link tap" href="{{ base }}/spending?month={{ m.prev_month.strftime('%Y-%m') }}{{ '&flow=year' if flow_year }}" aria-label="poprzedni miesiąc">« {{ prev_label.split(" ")[0] }}</a>
   <h1>Wydatki — {{ label }}</h1>
   {% if m.next_month %}<a class="month-link tap" href="{{ base }}/spending?month={{ m.next_month.strftime('%Y-%m') }}{{ '&flow=year' if flow_year }}" aria-label="następny miesiąc">{{ next_label.split(" ")[0] }} »</a>{% else %}<span class="month-link"></span>{% endif %}
 </div>
+{% endif %}
 
 <div class="grid summary">
   <section class="card"><h2>Wydatki</h2><div class="big">{{ m.expenses | money("PLN") }}</div></section>
@@ -22,7 +30,7 @@
 <section class="card">
   <h2>Gdzie poszły pieniądze</h2>
   {% if not m.expense_groups and not m.uncategorized_out %}
-  <p class="muted">brak wydatków w tym miesiącu</p>
+  <p class="muted">brak wydatków w tym {{ 'okresie' if since_on else 'miesiącu' }}</p>
   {% endif %}
   <ul class="cats">
     {% for g in m.expense_groups %}
@@ -49,7 +57,7 @@
     {% endfor %}
     {% if m.uncategorized_out %}
     <li class="uncat">
-      <a href="{{ base }}/review?month={{ m.month.strftime('%Y-%m') }}">
+      <a href="{{ base }}{{ review_href }}">
         <span class="cat-name">Nieskategoryzowane</span>
         <span class="cat-amount">{{ m.uncategorized_out | money("PLN") }}</span>
         <span class="cat-meta small">{{ m.uncategorized_out_count }} tr. — przejrzyj w kolejce »</span>
@@ -61,15 +69,17 @@
 
 <section class="card">
   <h2>Przepływ pieniędzy</h2>
+  {% if not since_on %}
   <nav class="tabs" aria-label="zakres przepływu">
     <a class="tap{{ '' if flow_year else ' on' }}" href="{{ base }}/spending?month={{ ym }}"{% if not flow_year %} aria-current="true"{% endif %}>Miesiąc</a>
     <a class="tap{{ ' on' if flow_year else '' }}" href="{{ base }}/spending?month={{ ym }}&flow=year"{% if flow_year %} aria-current="true"{% endif %}>Rok {{ m.month.year }}</a>
   </nav>
+  {% endif %}
   {% if sankey.nodes %}
   {{ sankey_chart(sankey, "Przepływ pieniędzy: wpływy, grupy budżetu i kategorie w " ~ flow_label) }}
   <p class="small muted">Wpływy → grupy budżetu → kategorie. Dotknij kategorii, by zobaczyć transakcje.</p>
   {% else %}
-  <p class="muted">brak przepływów w tym {{ 'roku' if flow_year else 'miesiącu' }}</p>
+  <p class="muted">brak przepływów w tym {{ 'roku' if flow_year else 'okresie' if since_on else 'miesiącu' }}</p>
   {% endif %}
 </section>
 
@@ -81,7 +91,7 @@
       <dt><a class="tap" href="{{ base }}/transactions?category={{ line.category.id }}&{{ period }}">{{ line.category.name }}</a></dt><dd>{{ line.amount | money("PLN") }}</dd>
       {% endfor %}
       {% if m.uncategorized_in %}
-      <dt><a class="tap" href="{{ base }}/review?direction=in&month={{ m.month.strftime('%Y-%m') }}">bez kategorii</a> <span class="small muted">({{ m.uncategorized_in_count }})</span></dt><dd>{{ m.uncategorized_in | money("PLN") }}</dd>
+      <dt><a class="tap" href="{{ base }}/review?direction=in{% if not since_on %}&month={{ ym }}{% endif %}">bez kategorii</a> <span class="small muted">({{ m.uncategorized_in_count }})</span></dt><dd>{{ m.uncategorized_in | money("PLN") }}</dd>
       {% endif %}
     </dl>
     {% if not m.income_lines and not m.uncategorized_in %}<p class="muted">brak</p>{% endif %}

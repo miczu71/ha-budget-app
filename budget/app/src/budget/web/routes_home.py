@@ -153,6 +153,11 @@ def _id(value: str) -> int | None:
         return None
 
 
+def since_label(d: date) -> str:
+    """„od 22 grudnia”: nagłówek okresu od wypłaty."""
+    return f"od {d.day} {MONTHS_GEN[d.month - 1]}"
+
+
 def spending_card(
     panel: Panel,
     start: date,
@@ -174,7 +179,7 @@ def spending_card(
     if since_on and since_date is not None:
         days = (today - since_date).days + 1
         period = f"date_from={since_date.isoformat()}&date_to={today.isoformat()}"
-        title = f"od {since_date.day} {MONTHS_GEN[since_date.month - 1]}"
+        title = since_label(since_date)
         compare = f"vs {days} dni wcześniej"
     else:
         last = add_months(start, 1) - timedelta(days=1)
@@ -183,7 +188,9 @@ def spending_card(
         compare = compare_label(m)
     # Bez parametru karta pokazuje okres od wypłaty, więc „Miesiąc” musi zostać w adresie
     spend_q = f"month={ym}" + (f"&since_payday={int(since_on)}" if since_date else "")
+    all_href = "/spending?since_payday=1" if since_on else f"/spending?month={ym}"
     ctx: dict[str, Any] = {
+        "all_href": all_href,
         "sm": m,
         "spend_title": title,
         "spend_compare": compare,
@@ -196,13 +203,19 @@ def spending_card(
         "drill_total": ZERO,
         "drill_share": 0,
         "see_href": None,
+        # tyle pokazuje hero jako „wydane”; karta liczy wszystkie wydatki
+        "flex_spent": flex.spent_between(
+            panel.service.snapshot, since_date, today + timedelta(days=1)
+        )
+        if since_on and since_date
+        else None,
         "slices": charts.donut_slices(
             m.expense_groups,
             m.uncategorized_out,
             m.uncategorized_out_count,
             period=period,
-            other_href=f"/spending?month={ym}",
-            review_href=f"/review?month={ym}",
+            other_href=all_href,
+            review_href="/review" if since_on else f"/review?month={ym}",
         ),
     }
     if cat is None:

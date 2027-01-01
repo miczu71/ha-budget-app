@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.89.2
+
+- Ekran „Wydatki” umie pokazać okres od ostatniej wypłaty; link „Wszystkie kategorie i podkategorie” z karty
+  otwiera teraz ten sam okres, który pokazuje wykres.
+- Karta „Gdzie poszły pieniądze” wyjaśnia, ile z kwoty to wydatki elastyczne, a prognoza do wypłaty pisze
+  „wydane na elastyczne”. Encje i usługi HA bez zmian.
+
 ## 0.89.1
 
 - Strona główna: karta „Gdzie poszły pieniądze” otwiera się na „Od ostatniej wypłaty”; „Miesiąc” jest o jedno

@@ -892,6 +892,36 @@ async def test_spending_since_payday_fragment_narrows_the_window(
     assert "Od ostatniej wypłaty" not in old and "Gdzie poszły pieniądze w " in old
 
 
+async def test_since_payday_card_explains_hero_and_links_the_same_period(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    _balances(service.conn)
+    serie(service.conn, "pensja", "9000.00", direction="in")
+    today = date.today()
+    payday = today - timedelta(days=2)
+    add(service.conn, "9000.00", "transfer_in", "pensja", "ODBIORCA pensja", day=payday.isoformat())
+    add(service.conn, "-500.00", day=(today - timedelta(days=9)).isoformat())  # przed wypłatą
+    add(service.conn, "-80.00", day=today.isoformat())
+    frag = (await client.get("/home/spending")).text
+    assert "W tym wydatki elastyczne" in frag
+    assert f'href="{INGRESS}/spending?since_payday=1"' in frag
+    assert "W tym wydatki" not in (await client.get("/home/spending?since_payday=0")).text
+    page = (await client.get("/spending?since_payday=1")).text
+    assert f"Wydatki — od {payday.day} " in page
+    assert fmt_money("80.00", "PLN") in page and fmt_money("500.00", "PLN") not in page
+    assert f"/spending?month={today:%Y-%m}" in page  # powrót do miesiąca
+    month = (await client.get("/spending")).text
+    assert "Wydatki — od " not in month
+
+
+async def test_spending_page_since_payday_without_payday_shows_the_month(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    _seed(service.conn)
+    page = (await client.get("/spending?since_payday=1")).text
+    assert "Wydatki — od " not in page and "Wydatki — " in page
+
+
 def _drill_seed(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT INTO account (id, kind, currency, display_name, created_at) "
