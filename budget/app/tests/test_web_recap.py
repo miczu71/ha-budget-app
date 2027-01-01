@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import datetime
 
 import httpx
 import pytest
@@ -34,6 +35,12 @@ def seed(service: Service) -> None:
     add(c, "-1000", "card", "Sklep X", day=f"{now.year}-01-10", category_id=110)
 
 
+def _mid_year(service: Service, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Na początku roku dane z `seed` leżą w przyszłości; testy przypinają czerwiec."""
+    now = datetime.now(service.tz).replace(month=6, day=15)
+    monkeypatch.setattr(service, "now", lambda: now)
+
+
 async def test_empty_ledger_renders_with_tab(client: httpx.AsyncClient) -> None:
     r = await client.get("/recap")
     assert r.status_code == 200
@@ -41,8 +48,9 @@ async def test_empty_ledger_renders_with_tab(client: httpx.AsyncClient) -> None:
 
 
 async def test_current_year_default_shows_blocks_and_year_switch(
-    client: httpx.AsyncClient, service: Service
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _mid_year(service, monkeypatch)
     seed(service)
     now = service.now().date()
     page = (await client.get("/recap")).text
@@ -62,8 +70,9 @@ async def test_first_year_has_no_yoy_blocks(client: httpx.AsyncClient, service: 
 
 @pytest.mark.parametrize("bad", ["abc", "1999", "2999", "-1", "", "²"])
 async def test_invalid_year_falls_back_to_default(
-    client: httpx.AsyncClient, service: Service, bad: str
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
+    _mid_year(service, monkeypatch)
     seed(service)
     now = service.now().date()
     page = (await client.get(f"/recap?year={bad}")).text

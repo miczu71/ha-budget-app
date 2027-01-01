@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.89.1
+
+- Strona główna: karta „Gdzie poszły pieniądze” otwiera się na „Od ostatniej wypłaty”; „Miesiąc” jest o jedno
+  dotknięcie dalej. Encje i usługi HA bez zmian.
+
 ## 0.89.0
 
 - Paragony: Kaufland jako trzecia sieć — paragon z Zakupów łączy się z płatnością w Kauflandzie i ma logo przy

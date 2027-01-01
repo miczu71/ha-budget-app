@@ -5,7 +5,7 @@
   <h2>Gdzie poszły pieniądze {{ spend_title }}</h2>
   {% if since_date %}
   <nav class="tabs small" aria-label="Zakres wykresu">
-    <a class="tap{{ ' on' if not since_on }}" href="{{ base }}/?month={{ ym }}" {{ card_get("month=" ~ ym) }} {% if not since_on %}aria-current="true"{% endif %}>Miesiąc</a>
+    <a class="tap{{ ' on' if not since_on }}" href="{{ base }}/?month={{ ym }}&since_payday=0" {{ card_get("month=" ~ ym ~ "&since_payday=0") }} {% if not since_on %}aria-current="true"{% endif %}>Miesiąc</a>
     <a class="tap{{ ' on' if since_on }}" href="{{ base }}/?month={{ ym }}&since_payday=1" {{ card_get("month=" ~ ym ~ "&since_payday=1") }} {% if since_on %}aria-current="true"{% endif %}>Od ostatniej wypłaty</a>
   </nav>
   {% endif %}

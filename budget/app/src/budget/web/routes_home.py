@@ -181,7 +181,8 @@ def spending_card(
         period = f"date_from={start.isoformat()}&date_to={last.isoformat()}"
         title = f"w {month_locative(start)}"
         compare = compare_label(m)
-    spend_q = f"month={ym}" + ("&since_payday=1" if since_on else "")
+    # Bez parametru karta pokazuje okres od wypłaty, więc „Miesiąc” musi zostać w adresie
+    spend_q = f"month={ym}" + (f"&since_payday={int(since_on)}" if since_date else "")
     ctx: dict[str, Any] = {
         "sm": m,
         "spend_title": title,
@@ -289,7 +290,7 @@ def router(panel: Panel) -> APIRouter:
         if start == month_start(today):  # okres od wypłaty to część prognozy (też auto-wykrytej)
             since_date = payday_start(panel, today)
         ctx = spending_card(
-            panel, start, today, since_payday == "1", since_date, _id(cat), _id(sub)
+            panel, start, today, since_payday != "0", since_date, _id(cat), _id(sub)
         )
         return panel.render(request, "_spending.html", ym=f"{start:%Y-%m}", **ctx)
 
@@ -372,7 +373,7 @@ def router(panel: Panel) -> APIRouter:
                 panel,
                 start,
                 today,
-                since_payday == "1",
+                since_payday != "0",
                 fc.period_start if fc else None,
                 _id(cat),
                 _id(sub),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import httpx
@@ -174,8 +174,15 @@ def test_waived_fee_is_not_listed(conn: sqlite3.Connection) -> None:
 
 @pytest.mark.parametrize(("first_day", "has_delta"), [("01-01", True), ("07-01", False)])
 async def test_page_delta_only_with_full_previous_year(
-    client: httpx.AsyncClient, service: Service, first_day: str, has_delta: bool
+    client: httpx.AsyncClient,
+    service: Service,
+    monkeypatch: pytest.MonkeyPatch,
+    first_day: str,
+    has_delta: bool,
 ) -> None:
+    # Przypięty grudzień: porównywany okres musi obejmować historię od 07-01
+    now = datetime.now(service.tz).replace(month=12, day=15)
+    monkeypatch.setattr(service, "now", lambda: now)
     prev = date.today().year - 1
     _account(service.conn)
     add(service.conn, "-4.00", "fee", "OPLATA STARA", day=f"{prev}-{first_day}")

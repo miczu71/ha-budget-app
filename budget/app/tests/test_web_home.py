@@ -880,8 +880,10 @@ async def test_spending_since_payday_fragment_narrows_the_window(
     add(service.conn, "-500.00", day=(today - timedelta(days=9)).isoformat())  # przed wypłatą
     add(service.conn, "-80.00", day=today.isoformat())
     page = (await client.get("/")).text
-    assert "Od ostatniej wypłaty" in page and "Gdzie poszły pieniądze w " in page
-    frag = (await client.get("/home/spending?since_payday=1")).text
+    assert "Od ostatniej wypłaty" in page and "Gdzie poszły pieniądze od " in page  # domyślnie
+    month = (await client.get("/home/spending?since_payday=0")).text
+    assert "Gdzie poszły pieniądze w " in month
+    frag = (await client.get("/home/spending")).text
     assert "<html" not in frag and "Gdzie poszły pieniądze od " in frag
     assert fmt_money("80.00", "PLN") in frag and fmt_money("500.00", "PLN") not in frag
     assert "vs 3 dni wcześniej" in frag
