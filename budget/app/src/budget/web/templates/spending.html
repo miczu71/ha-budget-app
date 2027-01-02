@@ -24,7 +24,7 @@
   <section class="card"><h2>Wpływy</h2><div class="big pos">{{ m.income | money("PLN") }}</div></section>
   <section class="card"><h2>Oszczędności</h2><div class="big">{{ m.savings | money("PLN") }}</div></section>
   <section class="card"><h2>Bilans</h2><div class="big {{ 'neg' if m.balance < 0 else 'pos' }}">{{ m.balance | money("PLN") }}</div>
-    <p class="small muted">pokrycie kategoriami: {{ pct(m.coverage.pct_txns) }} transakcji, {{ pct(m.coverage.pct_amount) }} kwoty</p></section>
+    <p class="small muted">pokrycie kategoriami: {% if m.coverage.txns %}{{ pct(m.coverage.pct_txns) }} transakcji, {{ pct(m.coverage.pct_amount) }} kwoty{% else %}—{% endif %}</p></section>
 </div>
 
 <section class="card">

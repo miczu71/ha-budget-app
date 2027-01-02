@@ -339,7 +339,7 @@ def _savings(c: Ctx) -> SourceResult:
             facts.append(Fact("Odłożone w tym miesiącu", pl(cur.saved, "PLN")))
             if cur.income:
                 facts.append(
-                    Fact("Stopa oszczędności w tym miesiącu", f"{cur.saved / cur.income:.0%}")
+                    Fact("Odłożone z wpływów w tym miesiącu", f"{cur.saved / cur.income:.0%}")
                 )
         for i, a in enumerate(accounts, 1):
             est = savings.estimate(c.conn, a, c.today)

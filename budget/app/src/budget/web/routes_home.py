@@ -259,7 +259,8 @@ def spending_card(
     shops = spending.merchants(conn, leaf.category.id, *window)
 
     def shop_href(label: str) -> str:
-        if label == "—":  # bez nazwy: filtr q byłby pusty, więc cała podkategoria
+        # bez nazwy i raty zebrane pod wspólną nazwą: q nic nie znajdzie, więc cała podkategoria
+        if label in ("—", spending.LOAN_LABEL):
             return sub_see
         return f"/transactions?category={leaf.category.id}&q={quote(label.rstrip('…'))}&{period}"
 

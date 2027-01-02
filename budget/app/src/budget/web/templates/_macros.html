@@ -1,6 +1,9 @@
 {# PDF faktury w nowej karcie #}
 {% macro pdf_link(base, invoice_id, label="PDF") %}<a class="tap" href="{{ base }}/faktury/{{ invoice_id }}/pdf" target="_blank" rel="noopener">{{ label }}</a>{% endmacro %}
 
+{# Tydzień (forecast.Week), w którym zwroty przewyższają wydatki — zamiast „wydane −X z −Y” #}
+{% macro week_refunds(w) %}zwroty przewyższają wydatki o {{ (-w.spent) | money("PLN") }}{% if w.state == 'now' and w.left is not none and w.left > 0 %} · zostało {{ w.left | money("PLN") }}{% endif %}{% endmacro %}
+
 {# Ułamek jako procent (szerokości pasków) #}
 {% macro pct(x) %}{{ "%.0f" | format(x * 100) }}%{% endmacro %}
 

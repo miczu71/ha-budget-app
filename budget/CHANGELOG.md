@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.89.3
+
+- Prognoza roczna: sam zwrot sprzed roku nie jest już powtarzany jako coroczny wpływ („roczne bez serii” nie
+  schodzi poniżej zera). Saldo prognozy i „Mogę wydać” mogą przez to wyjść niższe niż dotąd.
+- Tydzień, w którym zwroty przewyższają wydatki, mówi to wprost zamiast pokazywać ujemne „wydane”.
+- „Wydatki”: pokrycie kategoriami bez wydatków to „—” zamiast 0%.
+- Sprzedawcy: raty kredytu pod jedną nazwą „Rata kredytu”.
+- „Stopa oszczędności” w „Roku w liczbach”, powiadomieniu rocznym i odpowiedziach na pytania to teraz
+  „Odłożone z wpływów”. Encje i usługi HA bez zmian.
+
 ## 0.89.2
 
 - Ekran „Wydatki” umie pokazać okres od ostatniej wypłaty; link „Wszystkie kategorie i podkategorie” z karty

@@ -12,6 +12,7 @@ Zasady liczenia (`docs/PLAN_M4a.md`):
 from __future__ import annotations
 
 import calendar
+import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
@@ -312,9 +313,18 @@ class Merchant:
 MERCHANT_LABEL = 40  # limit znaków nazwy sprzedawcy (z „…”)
 
 
+LOAN_RE = re.compile(r"LOAN REPAYMENT|SPLATA RATY KREDYTU|SPL\.RATY")
+
+
+LOAN_LABEL = "Rata kredytu"
+
+
 def _merchant_group(r: sqlite3.Row) -> tuple[str, str]:
     """(klucz grupy, etykieta): `merchant` (znormalizowany przy imporcie), inaczej początek
-    opisu/kontrahenta (`merchant_ident`), inaczej „—”."""
+    opisu/kontrahenta (`merchant_ident`), inaczej „—”. Raty kredytu mają opis inny co ratę
+    albo co eksport, więc idą razem."""
+    if any(LOAN_RE.search(fold(r[k] or "")) for k in ("merchant", "description")):
+        return LOAN_LABEL, LOAN_LABEL
     if r["merchant"]:
         return fold(r["merchant"]), r["merchant"]
     text = r["counterparty_name"] or r["description"]

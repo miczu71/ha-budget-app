@@ -552,3 +552,8 @@ async def test_biedronka_receipt_card_has_logo_and_link(
     )
     assert "/app/f0987e0f_lidl/paragony/b1" in html and ">paragon</a>" in html
     assert "ceny za granicą" not in html and "to nie ten paragon" in html
+
+
+async def test_coverage_without_expenses_is_a_dash(client: httpx.AsyncClient) -> None:
+    page = (await client.get("/spending?month=2999-01")).text
+    assert "pokrycie kategoriami: —" in page

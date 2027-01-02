@@ -1050,3 +1050,33 @@ async def test_drill_level3_merchant_count_suffix_and_nameless_link(
     assert "Orlen ×2" in frag and "— ×" not in frag  # sufiks tylko przy count > 1
     assert f"/transactions?category=130&amp;q=Orlen&amp;date_from={DAY}" in frag
     assert "q=%E2%80%94" not in frag  # grupa bez nazwy linkuje do całej podkategorii
+
+
+async def test_week_with_more_refunds_than_spending(
+    client: httpx.AsyncClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _balances(service.conn)
+    real = forecast.build
+    week = forecast.Week(
+        date(2026, 10, 12), date(2026, 10, 18), forecast.NOW, Decimal(-50), Decimal(200)
+    )
+
+    def refunded(*args: object, **kwargs: object) -> forecast.Forecast | None:
+        fc = real(*args, **kwargs)  # type: ignore[arg-type]
+        assert fc is not None
+        return dataclasses.replace(fc, weeks=[week])
+
+    monkeypatch.setattr(forecast, "build", refunded)
+    page = (await client.get("/")).text
+    assert "zwroty przewyższają wydatki o" in page and fmt_money("50", "PLN") in page
+    assert "zostało " + fmt_money("250", "PLN") in page and fmt_money("-50", "PLN") not in page
+    assert "width: -" not in page and "width:-" not in page
+
+
+async def test_drill_loan_group_links_to_the_whole_subcategory(
+    client: httpx.AsyncClient, service: Service
+) -> None:
+    _drill_seed(service.conn)
+    add(service.conn, "-10.00", "card", "Installment Loan Repayment", day=DAY, category_id=130)
+    frag = (await client.get(f"/home/spending?month={MONTH}&cat=4&sub=130")).text
+    assert "Rata kredytu" in frag and "q=Rata" not in frag

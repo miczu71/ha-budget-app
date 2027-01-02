@@ -108,7 +108,7 @@ class Week:
     def used(self) -> float:
         if not self.limit or self.limit <= 0:
             return 1.0 if self.spent > 0 else 0.0
-        return min(1.0, float(self.spent / self.limit))
+        return max(0.0, min(1.0, float(self.spent / self.limit)))
 
     @property
     def over(self) -> bool:

@@ -464,3 +464,19 @@ def test_ended_series_does_not_return_as_seasonal(conn: sqlite3.Connection) -> N
     assert year.unseried(snap, TODAY) == []
     feb = year.backtest(snap, date(2026, 3, 10), "now")["months"]
     assert all(r["actual_seasonal"] == "0.00" for r in feb)  # type: ignore[attr-defined]
+
+
+def test_seasonal_refund_is_not_repeated_as_income(conn: sqlite3.Connection) -> None:
+    seeded(conn)
+    add(conn, "900.00", "transfer_in", "zwrot", "ODBIORCA ubezpieczenia", day="2025-11-07")
+    engine.recategorize(conn)
+    engine.set_manual(conn, _last_id(conn), _slug_id(conn, "ubezpieczenia"))
+    h = year.history(Snapshot(conn), TODAY)
+    assert h.seasonal[date(2026, 11, 1)] == D("0.00")
+    spend(conn, "1000.00", "2025-11", "ubezpieczenia")
+    engine.recategorize(conn)
+    assert year.history(Snapshot(conn), TODAY).seasonal[date(2026, 11, 1)] == D("100.00")
+
+
+def _last_id(c: sqlite3.Connection) -> int:
+    return int(c.execute("SELECT max(id) FROM txn").fetchone()[0])

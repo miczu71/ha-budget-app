@@ -206,7 +206,7 @@ def yearly(snap: Snapshot, today: date) -> Message | None:
     lines = [f"Wpływy {zl(r.income)}, wydatki {zl(r.expenses)}"]
     if r.savings_rate is not None:
         lines.append(
-            f"Stopa oszczędności: {(r.savings_rate * 100).quantize(Decimal(1), ROUND_HALF_UP)}%"
+            f"Odłożone z wpływów: {(r.savings_rate * 100).quantize(Decimal(1), ROUND_HALF_UP)}%"
         )
     changes = r.rises + r.falls
     if changes:

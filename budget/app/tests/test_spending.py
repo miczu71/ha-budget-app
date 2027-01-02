@@ -253,3 +253,18 @@ def test_merchants_all_expenses_without_savings_excluded_or_income(
         ("Sklep A", Decimal("30.00"), 2),
     ]
     assert got[1].average == Decimal("15.00")
+
+
+def test_merchants_group_loan_installments_under_one_name(conn: sqlite3.Connection) -> None:
+    for day, text in (
+        ("2026-09-02", "Installment Loan Repayment"),
+        ("2026-09-03", "Spłata Raty Kredytu"),
+        ("2026-09-04", "123 W PLNSpł.Raty-Regular 1"),
+    ):
+        add(conn, "-10.00", "transfer_out", text, day=day, category_id=110)
+    add(conn, "-5.00", "card", "Rata za TV", day="2026-09-05", category_id=110, merchant="Sklep X")
+    got = spending.merchants(conn, 110, date(2026, 9, 1), date(2026, 10, 1))
+    assert [(m.label, m.amount, m.count) for m in got] == [
+        ("Rata kredytu", Decimal("30.00"), 3),
+        ("Sklep X", Decimal("5.00"), 1),
+    ]

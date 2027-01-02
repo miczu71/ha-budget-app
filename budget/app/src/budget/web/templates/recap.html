@@ -27,7 +27,7 @@
     <div class="stat"><span class="stat-label">Wpływy</span><span class="stat-value pos">{{ r.income | money("PLN") }}</span>{% if r.prev %}<span class="small">{{ change(r.income, r.prev.income) }}</span>{% endif %}</div>
     <div class="stat"><span class="stat-label">Wydatki</span><span class="stat-value">{{ r.expenses | money("PLN") }}</span>{% if r.prev %}<span class="small">{{ change(r.expenses, r.prev.expenses, lower_is_better=True) }}</span>{% endif %}</div>
     <div class="stat"><span class="stat-label">Bilans</span><span class="stat-value {{ 'neg' if r.income < r.expenses else 'pos' }}">{{ (r.income - r.expenses) | money("PLN") }}</span></div>
-    <div class="stat"><span class="stat-label">Stopa oszczędności</span><span class="stat-value">{{ pct(r.savings_rate) if r.savings_rate is not none else "—" }}</span></div>
+    <div class="stat"><span class="stat-label">Odłożone z wpływów</span><span class="stat-value">{{ pct(r.savings_rate) if r.savings_rate is not none else "—" }}</span></div>
   </div>
   {% if r.prev %}
   <p class="small muted">Porównanie r/r z okresem {{ r.prev.start.isoformat() | pldate }} – {{ prev_last.isoformat() | pldate }}: wpływy {{ r.prev.income | money("PLN") }}, wydatki {{ r.prev.expenses | money("PLN") }}.</p>
@@ -35,7 +35,7 @@
   <p class="small muted">Brak danych za {{ r.year - 1 }} — porównanie r/r jest niedostępne.</p>
   {% endif %}
   {% if r.best_month and r.worst_month and r.best_month.month != r.worst_month.month %}
-  <p class="small muted">Najlepsza stopa oszczędności: {{ label(r.best_month.month) }} ({{ pct(r.best_month.rate) }}), najsłabsza: {{ label(r.worst_month.month) }} ({{ pct(r.worst_month.rate) }}).</p>
+  <p class="small muted">Najwięcej odłożone z wpływów: {{ label(r.best_month.month) }} ({{ pct(r.best_month.rate) }}), najmniej: {{ label(r.worst_month.month) }} ({{ pct(r.worst_month.rate) }}).</p>
   {% endif %}
 </section>
 

@@ -1,5 +1,5 @@
 {# Hero „Do wypłaty” (M21 E2, E3): dzienny limit do wypłaty, werdykt prognozy i okres od ostatniej wypłaty; szczegóły w kafelku „forecast” (`#fc`) #}
-{% from "_macros.html" import bar, pct %}
+{% from "_macros.html" import bar, pct, week_refunds %}
 {% set unit = "bufora" if fc.buffer else "zera" %}
 {% set spd = fc.safe_per_day %}
 {% set rr = not fc.below_buffer and fc.period_start %}
@@ -25,7 +25,7 @@
   {% endif %}
   {% set w = fc.this_week %}
   {% if w and w.limit is not none %}
-  <p class="small week-line"><strong>Ten tydzień</strong> {{ w.start.strftime('%d.%m') }}–{{ w.end.strftime('%d.%m') }}: wydane {{ w.spent | money("PLN") }} z {{ w.limit | money("PLN") }}{% if w.left > 0 %} · zostało {{ w.left | money("PLN") }}{% endif %}</p>
+  <p class="small week-line"><strong>Ten tydzień</strong> {{ w.start.strftime('%d.%m') }}–{{ w.end.strftime('%d.%m') }}: {% if w.spent < 0 %}{{ week_refunds(w) }}{% else %}wydane {{ w.spent | money("PLN") }} z {{ w.limit | money("PLN") }}{% if w.left > 0 %} · zostało {{ w.left | money("PLN") }}{% endif %}{% endif %}</p>
   {{ bar(w.used, "wydane " ~ pct(w.used) ~ " limitu tygodnia", w.over, "div") }}
   {% endif %}
   <p class="small"><a class="tap" href="#fc">Prognoza dzień po dniu{% if fc.payday_series_id %} i data wypłaty{% endif %}</a></p>

@@ -194,9 +194,17 @@ def _lookback(month: date, today: date) -> date:
 def _seasonal_spent(
     snap: Snapshot, month: date, skip_all: set[int], leaves: list[taxonomy.Category]
 ) -> Decimal:
-    """Wydatki grup `SEASONAL_GROUPS` w miesiącu, bez transakcji serii i skarbonek."""
+    """Wydatki grup `SEASONAL_GROUPS` w miesiącu, bez transakcji serii i skarbonek. Podkategoria
+    ze zwrotem netto liczy się jako 0: jednorazowy zwrot nie wraca za rok jako wpływ."""
     s = sums(snap.conn, month, add_months(month, 1), skip_all)
-    return sum((flex.group_spent(s, leaves, g) for g in SEASONAL_GROUPS), ZERO)
+    return sum(
+        (
+            max(-s.by_leaf[c.id].amount, ZERO)
+            for c in leaves
+            if c.flex_group in SEASONAL_GROUPS and c.id in s.by_leaf
+        ),
+        ZERO,
+    )
 
 
 def _in_forecast(
